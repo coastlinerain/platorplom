@@ -2,7 +2,7 @@
 
 - Status: implemented
 - Date: 2026-11-26
-- Branch: `refactor/remove-pve-enemies`
+- Branch: `refactor/330-remove-pve-enemies`
 
 ## Summary
 
@@ -48,7 +48,7 @@ name goes away.
 - No new hit-detection target. Shooting still emits a `BulletSpawn`; it just
   hits nothing (see "Known consequence" below).
 - No protocol renumbering, no wire-format migration, no `Hit` → `PlayerDied`
-  rename (that is a separate spec: `feat/authoritative-player-death`).
+  rename (that is a separate spec: `feat/340-authoritative-player-death`).
 
 ## Behavior
 
@@ -58,7 +58,7 @@ After removal the server has **no hit-detection target**. A client "shoot" still
 latches on the server and emits a `BulletSpawn` (broadcast to all clients, spawn
 point = the shooter's center), but the server no longer tests that ray against
 anything, so nothing is hit and no `EnemyDied` is ever produced. This is
-**accepted and temporary** — the next spec (`feat/authoritative-player-death`)
+**accepted and temporary** — the next spec (`feat/340-authoritative-player-death`)
 re-adds server-authoritative PvP hit detection. This is a *consequence*, not a
 bug to fix in this spec.
 
@@ -338,7 +338,7 @@ self-report of death) is unchanged and is **not** part of this spec.
 
 ## Follow-up
 
-- `feat/authoritative-player-death` (roadmap spec 2) re-adds server-authoritative
+- `feat/340-authoritative-player-death` (roadmap spec 2) re-adds server-authoritative
   PvP hit detection; until then shooting is inert by design.
 - The `macroquad::rand::gen_range` call disappears with the enemy RNG loop; if
   `macroquad::rand` is otherwise unused, that is expected and needs no

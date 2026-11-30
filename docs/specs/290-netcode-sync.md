@@ -2,7 +2,7 @@
 
 - Status: implemented
 - Date: 2026-11-25
-- Branch: `feat/phase-2f-netcode-sync`
+- Branch: `feat/290-netcode-sync`
 
 ## Summary
 

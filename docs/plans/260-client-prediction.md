@@ -1,7 +1,7 @@
 # Phase 2c — Client prediction + reconciliation — Implementation Plan
 
 - Status: implemented (all 11 boxes checked, 73 tests green, 2026-11-24)
-- Spec: `docs/specs/phase-2c-client-prediction.md`
+- Spec: `docs/specs/260-client-prediction.md`
 - Date: 2026-11-24
 - Branch: `feat/client-prediction`
 

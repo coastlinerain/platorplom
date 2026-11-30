@@ -2,12 +2,12 @@
 
 - Status: implemented
 - Date: 2026-11-26
-- Branch: `feat/authoritative-player-death`
-- Reference: `docs/specs/netcode-hardening-roadmap.md` (spec 2)
+- Branch: `feat/340-authoritative-player-death`
+- Reference: `docs/specs/360-netcode-hardening-roadmap.md` (spec 2)
 
 ## Summary
 
-Spec 1 (`refactor/remove-pve-enemies`) removed the PvE `Enemy` machinery and left
+Spec 1 (`refactor/330-remove-pve-enemies`) removed the PvE `Enemy` machinery and left
 "shoot" inert: the server still accepts a shot and broadcasts `BulletSpawn`, but
 there is no hit-detection target, and death is still a **client self-report**
 (`GamePacket::Hit` sent by the dying client, then rebroadcast by the server).
@@ -561,7 +561,7 @@ pub fn respawn_local(world: &mut World);
 
 ## Follow-up
 
-- `feat/authoritative-room-membership` (spec 3): make `coords` server-authoritative
+- `feat/350-authoritative-room-membership` (spec 3): make `coords` server-authoritative
   and room-filter the `PlayerDied` broadcast if desired.
 - `feat/lag-compensation` (deferred): rewind victim positions to the shooter's
   render time; today hits use the current tick's authoritative positions.

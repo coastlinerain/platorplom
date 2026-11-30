@@ -1,10 +1,10 @@
 # Authoritative room membership — Implementation Plan
 
 - Status: implemented (2026-11-26; 241 passed / 3 ignored workspace-wide)
-- Spec: `docs/specs/authoritative-room-membership.md`
+- Spec: `docs/specs/350-authoritative-room-membership.md`
 - Date: 2026-11-26
-- Branch: `feat/authoritative-room-membership` (already branched from `dev`; do not create a branch)
-- Roadmap: spec 3 of `docs/specs/netcode-hardening-roadmap.md`
+- Branch: `feat/350-authoritative-room-membership` (already branched from `dev`; do not create a branch)
+- Roadmap: spec 3 of `docs/specs/360-netcode-hardening-roadmap.md`
 - Pipeline: standard (spec → plan → plan review → tester writes RED → implementer green → code review → qa)
 
 ## Overview
@@ -36,7 +36,7 @@ test cases below), so **the workspace is RED from the tester's RED batch through
 the end of Box 6**, and e2e stays RED until Box 7. Each box below names a narrow
 per-crate command that passes on its own (Box 5's caveat: C8–C11 stay RED until
 Box 6). This mirrors the RED window in
-`docs/plans/authoritative-player-death.md`.
+`docs/plans/340-authoritative-player-death.md`.
 
 ## Non-goals (hard constraints — do NOT do these)
 
@@ -1083,7 +1083,7 @@ Each box is a small, independently verifiable step. The `implementer` fills the
     fields, so nothing compiles from the batch through Box 6 (e2e until Box 7).
     Box 2's field removal also breaks the server binary, client crate, and e2e.
     This is inherent to a cross-crate wire change and matches the precedent in
-    `docs/plans/authoritative-player-death.md`; each box's narrow command is the
+    `docs/plans/340-authoritative-player-death.md`; each box's narrow command is the
     real gate until Box 7, and Box 5 accepts known C8–C11 failures.
 12. **E1's literal `(10, 321)` assertion is unreachable with a 10-frame hold.**
     On the acceptance tick the server teleports to the canonical entry inside

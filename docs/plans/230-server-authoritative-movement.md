@@ -1,7 +1,7 @@
 # Phase 2b — Server-authoritative movement — Implementation Plan
 
 - Status: implemented
-- Spec: `docs/specs/phase-2b-server-authoritative-movement.md`
+- Spec: `docs/specs/230-server-authoritative-movement.md`
 - Date: 2026-11-24
 - Branch: `feat/server-authoritative-movement`
 

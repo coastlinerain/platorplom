@@ -2,7 +2,7 @@
 
 - Status: implemented
 - Date: 2026-11-25
-- Branch: `feat/phase-2g-fixed-timestep`
+- Branch: `feat/300-fixed-timestep`
 
 ## Summary
 

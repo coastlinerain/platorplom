@@ -5,7 +5,7 @@
 
 ## Context
 
-After spec 1 (`refactor/remove-pve-enemies`) removed the PvE `Enemy` machinery,
+After spec 1 (`refactor/330-remove-pve-enemies`) removed the PvE `Enemy` machinery,
 "shoot" became inert (a `BulletSpawn` with no hit target) and death was a
 **client self-report**: the dying client collided bullets locally, sent
 `GamePacket::Hit { entity_id }`, and the server merely rebroadcast it. That gives

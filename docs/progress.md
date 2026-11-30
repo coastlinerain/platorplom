@@ -54,7 +54,7 @@ Working memory for the project. **Update this at the end of every task.**
 - [x] Fixed bullet sticky reset on room transition
 
 ## Phase 2f checklist
-- [x] Spec written (`docs/specs/phase-2f-netcode-sync.md`)
+- [x] Spec written (`docs/specs/290-netcode-sync.md`)
 - [x] Plan review passed
 - [x] Clock sync implementation (`server_tick`, `server_time_ms` in `PlayerPos`)
 - [x] Jitter buffer + frame interpolation (N=5, tick-based)
@@ -76,9 +76,9 @@ Working memory for the project. **Update this at the end of every task.**
 - [x] Box 16 — fixed-rate input send verified (natural consequence of accumulator)
 - [x] Box 17 — `cargo test` + `cargo fmt --check` + `cargo clippy -- -D warnings` (green)
 
-## Phase 2h checklist — game state machine (`feat/game-state-machine`)
-- [x] Spec written (`docs/specs/game-state-machine.md`), ADR-0002 accepted
-- [x] Plan review passed (`docs/plans/game-state-machine.md`)
+## Phase 2h checklist — game state machine (`feat/310-game-state-machine`)
+- [x] Spec written (`docs/specs/310-game-state-machine.md`), ADR-0002 accepted
+- [x] Plan review passed (`docs/plans/310-game-state-machine.md`)
 - [x] Box 1 — `game/src/state_machine.rs` (`AppState` ×6, `AppEvent` ×11, total `transition`), `CONNECT_TIMEOUT_MS`/`DISCONNECT_TIMEOUT_MS` in `game/src/config.rs`
 - [x] Box 2 — `client/src/network/handshake.rs` (`poll_join_response`), `update_network` → `recv_and_process` + `send_input`, `World.received_player_pos` liveness flag
 - [x] Box 3 — `client/src/app.rs` (`App` runner + `TransportFactory`), re-exported from `client/src/lib.rs`
@@ -87,8 +87,8 @@ Working memory for the project. **Update this at the end of every task.**
 - [x] Code review (reviewer) — APPROVE (7 MINORs, triaged); AC14 diff review clean (`protocol/`/`server/` untouched)
 - [x] QA + CI — AC15 gates green; QA advisory done (M2 socket leak + `.expect` restructure deferred as follow-ups)
 
-## Windowless headless binary checklist — refactor (`refactor/windowless-headless`)
-- [x] Spec + plan written (`docs/specs/windowless-headless.md`, `docs/plans/windowless-headless.md`)
+## Windowless headless binary checklist — refactor (`refactor/320-windowless-headless`)
+- [x] Spec + plan written (`docs/specs/320-windowless-headless.md`, `docs/plans/320-windowless-headless.md`)
 - [x] Box 1 — move `RealPacketIO`/`HeadlessPacketIO`/`make_transport_factory` into `client/src/network/transport.rs` (structs module-private, `pub fn` factory, re-exported from `lib.rs`)
 - [x] Box 2 — `[features] gui/headless/default=["gui"]` + two `[[bin]]` entries; new windowless `client/src/main_headless.rs` (plain `fn main()`, private `run_headless` moved verbatim)
 - [x] Box 3 — trim `main.rs` to GUI-only; rewire e2e spawn to `--bin rustvania-headless --features headless`; drop Xvfb from CI; `README.md` → `cargo run --bin metroidvania-rust`
@@ -96,8 +96,8 @@ Working memory for the project. **Update this at the end of every task.**
 - [x] `cargo clippy --all-targets --all-features --workspace -- -D warnings` clean; `cargo fmt --check --all` clean
 - [ ] Manual smoke: `cargo run --bin metroidvania-rust` opens the window (needs a display; binary compiles, not automatable here)
 
-## Remove PvE enemies checklist — refactor (`refactor/remove-pve-enemies`)
-- [x] Spec written (`docs/specs/remove-pve-enemies.md`)
+## Remove PvE enemies checklist — refactor (`refactor/330-remove-pve-enemies`)
+- [x] Spec written (`docs/specs/330-remove-pve-enemies.md`)
 - [x] Plan review passed (SEND-BACK → 2 MAJOR + 4 MINOR fixed)
 - [x] PvE `Enemy` machinery removed end-to-end (protocol/server/game/client/e2e)
 - [x] `enemy_bullets` → `remote_bullets` (+ `update_remote_bullets_position`) rename
@@ -105,8 +105,8 @@ Working memory for the project. **Update this at the end of every task.**
 - [x] Code review APPROVE-WITH-MINOR (5 doc/process MINORs fixed)
 - [x] 178 passed / 0 failed / 3 ignored; fmt + clippy clean; grep clean
 
-## Authoritative player death checklist — feature (`feat/authoritative-player-death`)
-- [x] Spec written (`docs/specs/authoritative-player-death.md`)
+## Authoritative player death checklist — feature (`feat/340-authoritative-player-death`)
+- [x] Spec written (`docs/specs/340-authoritative-player-death.md`)
 - [x] Plan review passed (SEND-BACK → MAJOR harness order + 5 MINOR fixed)
 - [x] 21 RED tests written by tester (`d857f39`)
 - [x] Boxes 1–6 implemented (protocol rename, solid_between, raycast/respawn, broadcast, client respawn, e2e)
@@ -114,8 +114,8 @@ Working memory for the project. **Update this at the end of every task.**
 - [x] 198 passed / 0 failed / 3 ignored; fmt + clippy clean; grep clean
 - [x] ADR-0003 accepted
 
-## Authoritative room membership checklist — feature (`feat/authoritative-room-membership`)
-- [x] Spec written (`docs/specs/authoritative-room-membership.md`); plan approved
+## Authoritative room membership checklist — feature (`feat/350-authoritative-room-membership`)
+- [x] Spec written (`docs/specs/350-authoritative-room-membership.md`); plan approved
 - [x] 52 RED tests written by tester (`a484bc0`): G1–G12, P1–P5, S1–S13, C1–C7,
       L1–L4, E1–E6 + B1–B9/F1 choreography
 - [x] Box 1 — `game`: `RoomGraph`/`Direction`/`Door` (+`server_trigger`),
@@ -140,7 +140,7 @@ Working memory for the project. **Update this at the end of every task.**
 
 ## Next actions (top = do first)
 
-1. **Merge spec 3 → dev** — `feat/authoritative-room-membership` is complete and
+1. **Merge spec 3 → dev** — `feat/350-authoritative-room-membership` is complete and
    green (247 passed / 3 ignored; fmt + clippy clean; grep clean). The owner
    validates, then opens/merges the PR. Do not merge from the agent.
 2. **Spec 4 — `fix/reconciliation-replay-dt`** (next roadmap item) — replay dt
@@ -270,7 +270,7 @@ Working memory for the project. **Update this at the end of every task.**
   read-only). Verified: `cargo --version`, a compound `cargo test | tail`, and
   `rm` (correctly denied) all behave as expected.
 - (windowless-headless complete) Windowless-headless bin-split refactor landed on
-  `refactor/windowless-headless` (3 commits, 3 boxes, all gates green). Transport
+  `refactor/320-windowless-headless` (3 commits, 3 boxes, all gates green). Transport
   moved into the lib (`client/src/network/transport.rs`, re-exported); two
   feature-gated binaries (`metroidvania-rust` GUI + `rustvania-headless` plain
   `fn main()`); e2e spawn rewired to `--bin rustvania-headless --features
@@ -285,7 +285,7 @@ Working memory for the project. **Update this at the end of every task.**
   definitions are gone; only the call site remains). Manual smoke T13
   (`cargo run --bin metroidvania-rust` opens a window) is deferred to the owner
   (needs a display); the binary compiles under `--all-targets --all-features`.
-- (remove-pve-enemies complete) Spec 1 landed on `refactor/remove-pve-enemies`
+- (remove-pve-enemies complete) Spec 1 landed on `refactor/330-remove-pve-enemies`
   (code `c58724e`, docs `a6b7b61`, deletions `5842b9f`). PvE `Enemy` machinery
   removed end-to-end (protocol `EnemyDied`/`EnemyState*`; server `EnemyState`/
   `EnemyDiedInfo`/`enemies`/`raycast_hit`; client `World.enemies` + RNG loop +
@@ -297,7 +297,7 @@ Working memory for the project. **Update this at the end of every task.**
   from auto-load; pre-commit quiet on success + skips `cargo test` on docs-only
   commits. Commits `64470e5` + `00215d2` live on the remove-pve-enemies branch —
   branch-scope decision pending (Next actions #1).
-- (authoritative-player-death complete) Spec 2 landed on `feat/authoritative-player-death`
+- (authoritative-player-death complete) Spec 2 landed on `feat/340-authoritative-player-death`
   (7 commits, 6 boxes + fmt). Server is now the sole authority on PvP death:
   `Hit` → `PlayerDied`, `raycast_player` (horizontal, same-room, self-excluded,
   wall-occluded via `Level::solid_between`, closest-hit-wins), `respawn` to the
@@ -308,5 +308,5 @@ Working memory for the project. **Update this at the end of every task.**
   clean. Code review APPROVE-WITH-MINOR; QA found 2 MAJOR (spawn-kill loop; victim
   `coords`-spoof cheat) — both recorded as follow-ups, not blockers. ADR-0003
   accepted (hitscan, impact-x bullet, global respawn, ignored inbound, no room
-  filter). Branch is stacked on `refactor/remove-pve-enemies` (PR #8) — merge order
+  filter). Branch is stacked on `refactor/330-remove-pve-enemies` (PR #8) — merge order
   pending (Next actions #1).

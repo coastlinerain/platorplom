@@ -5,7 +5,7 @@
 - **Severity**: major
 - **Created**: 2026-11-26
 - **Closed**: —
-- **Related**: spec 3 (`feat/authoritative-room-membership`), ADR-0004, QA M2
+- **Related**: spec 3 (`feat/350-authoritative-room-membership`), ADR-0004, QA M2
 
 ## Description
 

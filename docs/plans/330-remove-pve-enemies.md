@@ -1,9 +1,9 @@
 # Remove PvE enemies — Implementation Plan
 
 - Status: implemented (2026-11-26; 178 passed, 3 ignored)
-- Spec: `docs/specs/remove-pve-enemies.md`
+- Spec: `docs/specs/330-remove-pve-enemies.md`
 - Date: 2026-11-26
-- Branch: `refactor/remove-pve-enemies`
+- Branch: `refactor/330-remove-pve-enemies`
 - Tests: 194 passed (8 ignored) — `cargo test --workspace` green **before** this refactor
 
 ## Overview
@@ -37,7 +37,7 @@ end and confirm the suite returns to green.
   (`EnemySpawn`, `PotionSpawn`, `BossSpawn`) or any map data in
   `game/src/maps.rs` / `game/src/types.rs`. They are inert data that stays.
 - Do **not** rename `Hit` → `PlayerDied` (separate spec:
-  `feat/authoritative-player-death`).
+  `feat/340-authoritative-player-death`).
 - Do **not** touch `protocol/` wire format beyond deleting the three PvE
   variants; no renumbering, no `PlayerInput.level_x/level_y` removal (that is
   spec 3).
@@ -48,7 +48,7 @@ After removal, a client "shoot" still latches on the server and emits a
 `BulletSpawn` (broadcast to all clients; spawn point = shooter center), but the
 server no longer tests that ray against anything, so nothing is hit and no
 `EnemyDied` is ever produced. This is a **consequence**, not a bug. The next
-spec (`feat/authoritative-player-death`) re-adds server-authoritative PvP hit
+spec (`feat/340-authoritative-player-death`) re-adds server-authoritative PvP hit
 detection.
 
 ## Public API changes (targets)

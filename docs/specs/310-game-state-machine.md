@@ -2,7 +2,7 @@
 
 - Status: implemented
 - Date: 2026-11-25
-- Branch: `feat/game-state-machine`
+- Branch: `feat/310-game-state-machine`
 
 ## Summary
 

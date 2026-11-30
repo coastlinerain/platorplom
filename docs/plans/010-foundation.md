@@ -1,7 +1,7 @@
 # Phase 0 — Workspace & protocol foundation — Implementation Plan
 
 - Status: draft
-- Spec: `docs/specs/phase-0-foundation.md`
+- Spec: `docs/specs/010-foundation.md`
 - Date: 2026-11-23
 
 ## Overview

@@ -2,8 +2,8 @@
 
 - Status: implemented (2026-11-26)
 - Date: 2026-11-26
-- Branch: `feat/authoritative-room-membership`
-- Reference: `docs/specs/netcode-hardening-roadmap.md` (spec 3); spec 2 QA
+- Branch: `feat/350-authoritative-room-membership`
+- Reference: `docs/specs/360-netcode-hardening-roadmap.md` (spec 3); spec 2 QA
   MAJOR-2; ADR 0003 ("Player death is server-authoritative")
 
 ## Summary

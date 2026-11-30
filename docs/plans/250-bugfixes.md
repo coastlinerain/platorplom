@@ -1,9 +1,9 @@
 # Phase 2c Bugfixes — Implementation Plan
 
 - Status: draft
-- Spec: `docs/specs/phase-2c-bugfixes.md`
+- Spec: `docs/specs/250-bugfixes.md`
 - Date: 2026-11-24
-- Branch: `fix/phase-2c-regressions`
+- Branch: `fix/250-bugfixes`
 
 ## Overview
 

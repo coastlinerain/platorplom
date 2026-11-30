@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-11-23
-- Branch: `refactor/phase-2a-game-core-crate`
+- Branch: `refactor/210-game-core-crate`
 
 ## Summary
 

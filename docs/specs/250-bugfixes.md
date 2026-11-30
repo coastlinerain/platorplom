@@ -2,7 +2,7 @@
 
 - Status: draft
 - Date: 2026-11-24
-- Branch: `fix/phase-2c-regressions`
+- Branch: `fix/250-bugfixes`
 
 ## Summary
 

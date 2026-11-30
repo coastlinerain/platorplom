@@ -10,6 +10,6 @@ See [`template.md`](template.md).
 
 ## Index
 
-- [phase-0-foundation.md](phase-0-foundation.md) — Workspace & protocol foundation
-- [phase-1-tests-cleanup.md](phase-1-tests-cleanup.md) — Tests and dead-code cleanup
-- [phase-2a-game-core-crate.md](phase-2a-game-core-crate.md) — Extract the `game` core crate
+- [010-foundation.md](010-foundation.md) — Workspace & protocol foundation
+- [110-tests-cleanup.md](110-tests-cleanup.md) — Tests and dead-code cleanup
+- [210-game-core-crate.md](210-game-core-crate.md) — Extract the `game` core crate

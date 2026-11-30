@@ -1,9 +1,9 @@
 # Windowless headless binary — Implementation Plan
 
 - Status: implemented
-- Spec: `docs/specs/windowless-headless.md`
+- Spec: `docs/specs/320-windowless-headless.md`
 - Date: 2026-11-25
-- Branch: `refactor/windowless-headless`
+- Branch: `refactor/320-windowless-headless`
 - Tests: 194 passed (8 ignored) — `cargo test --workspace` green without Xvfb
 
 ## Overview
@@ -285,7 +285,7 @@ Each box is a small, independently verifiable step. The `implementer` fills the
 
 ## Definition of done
 
-Acceptance criteria from `docs/specs/windowless-headless.md`, verbatim:
+Acceptance criteria from `docs/specs/320-windowless-headless.md`, verbatim:
 
 - [x] `client/src/main_headless.rs` contains no `#[macroquad::main]` (grep-able) and its entry point is a plain `fn main()`.
 - [x] `client/Cargo.toml` declares `gui`/`headless` features, `default = ["gui"]`, and two `[[bin]]` entries with the correct `required-features`.

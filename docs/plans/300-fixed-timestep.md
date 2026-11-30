@@ -1,7 +1,7 @@
 # Phase 2g — Fixed Timestep & Accumulator Pattern — Implementation Plan
 
 - Status: implemented
-- Spec: `docs/specs/phase-2g-fixed-timestep.md`
+- Spec: `docs/specs/300-fixed-timestep.md`
 - Date: 2026-11-25
 - Implemented: 2026-11-25
 

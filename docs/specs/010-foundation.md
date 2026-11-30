@@ -2,7 +2,7 @@
 
 - Status: draft
 - Date: 2026-11-23
-- Branch: `refactor/phase-0-foundation`
+- Branch: `refactor/010-foundation`
 
 ## Summary
 

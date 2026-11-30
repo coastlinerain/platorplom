@@ -8,10 +8,10 @@ See [`template.md`](template.md).
 
 ## Index
 
-- [phase-0-foundation.md](phase-0-foundation.md) — Workspace & protocol foundation
-- [phase-1-tests-cleanup.md](phase-1-tests-cleanup.md) — Tests and dead-code cleanup
-- [phase-2a-game-core-crate.md](phase-2a-game-core-crate.md) — Extract the shared `game` core crate
-- [phase-2b-server-authoritative-movement.md](phase-2b-server-authoritative-movement.md) — Server tick loop, authoritative movement
-- [phase-2c-client-prediction.md](phase-2c-client-prediction.md) — Client prediction + reconciliation + entity interpolation
-- [phase-2c-bugfixes.md](phase-2c-bugfixes.md) — Phase 2c post-launch bugfixes
-- [phase-2d-e2e-testing.md](phase-2d-e2e-testing.md) — End-to-end testing infrastructure
+- [010-foundation.md](010-foundation.md) — Workspace & protocol foundation
+- [110-tests-cleanup.md](110-tests-cleanup.md) — Tests and dead-code cleanup
+- [210-game-core-crate.md](210-game-core-crate.md) — Extract the shared `game` core crate
+- [230-server-authoritative-movement.md](230-server-authoritative-movement.md) — Server tick loop, authoritative movement
+- [260-client-prediction.md](260-client-prediction.md) — Client prediction + reconciliation + entity interpolation
+- [250-bugfixes.md](250-bugfixes.md) — Phase 2c post-launch bugfixes
+- [270-e2e-testing.md](270-e2e-testing.md) — End-to-end testing infrastructure

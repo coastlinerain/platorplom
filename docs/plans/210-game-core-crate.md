@@ -1,9 +1,9 @@
 # Phase 2a — Extract the game core crate — Implementation Plan
 
 - Status: done
-- Spec: `docs/specs/phase-2a-game-core-crate.md`
+- Spec: `docs/specs/210-game-core-crate.md`
 - Date: 2026-11-23
-- Branch: `refactor/phase-2a-game-core-crate`
+- Branch: `refactor/210-game-core-crate`
 
 ## Overview
 

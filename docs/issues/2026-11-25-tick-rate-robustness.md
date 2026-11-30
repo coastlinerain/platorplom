@@ -3,7 +3,7 @@
 - **Type**: tech-debt
 - **Severity**: minor
 - **Created**: 2026-11-25
-- **Closed**: 2026-11-25 (resolved by Phase 2g — `docs/specs/phase-2g-fixed-timestep.md`)
+- **Closed**: 2026-11-25 (resolved by Phase 2g — `docs/specs/300-fixed-timestep.md`)
 
 ## Description
 Both the server and client use a fixed 60Hz tick rate (`TICK_HZ = 60` in `game/src/config.rs`), but the current implementation relies on approximations:
@@ -37,7 +37,7 @@ The user wants: "run a loop of at least 30 iterations on a client always, and th
 - [x] cargo fmt
 
 ## Commits
-`feat/phase-2g-fixed-timestep` (8 commits): RED tests → plan fixes → accumulator/camera/headless implementation → subprocess-test fixes → CI Xvfb → docs → teleport-lerp fix → skills note.
+`feat/300-fixed-timestep` (8 commits): RED tests → plan fixes → accumulator/camera/headless implementation → subprocess-test fixes → CI Xvfb → docs → teleport-lerp fix → skills note.
 
 ## Lessons Learned
 - The accumulator's `MAX_ACCUMULATED_FRAMES` clamp is a spiral-of-death *safety* bound, not a render-floor guarantee (full 60Hz sim is sustained down to ~12 FPS render).

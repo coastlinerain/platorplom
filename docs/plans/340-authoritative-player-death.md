@@ -2,10 +2,10 @@
 
 - Status: implemented (2026-11-26; 198 tests pass under `cargo test --workspace`,
   3 ignored; includes all 21 named tests)
-- Spec: `docs/specs/authoritative-player-death.md`
+- Spec: `docs/specs/340-authoritative-player-death.md`
 - Date: 2026-11-26
-- Branch: `feat/authoritative-player-death`
-- Roadmap: spec 2 of `docs/specs/netcode-hardening-roadmap.md`
+- Branch: `feat/340-authoritative-player-death`
+- Roadmap: spec 2 of `docs/specs/360-netcode-hardening-roadmap.md`
 - Pipeline: standard (spec → plan → plan review → tester writes RED → implementer green → code review → qa)
 
 ## Overview

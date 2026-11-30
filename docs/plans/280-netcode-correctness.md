@@ -1,7 +1,7 @@
 # Phase 2e — Netcode Correctness: Server-Authoritative Bullet Spawn & Enemy Death
 
 - Status: draft
-- Spec: `docs/specs/phase-2e-netcode-correctness.md`
+- Spec: `docs/specs/280-netcode-correctness.md`
 - Date: 2026-11-25
 
 ## Overview

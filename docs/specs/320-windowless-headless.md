@@ -2,7 +2,7 @@
 
 - Status: implemented
 - Date: 2026-11-25
-- Branch: `refactor/windowless-headless`
+- Branch: `refactor/320-windowless-headless`
 
 ## Summary
 

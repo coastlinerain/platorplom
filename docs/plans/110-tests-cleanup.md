@@ -1,7 +1,7 @@
 # Phase 1 — Tests and dead-code cleanup — Implementation Plan
 
 - Status: done
-- Spec: `docs/specs/phase-1-tests-cleanup.md`
+- Spec: `docs/specs/110-tests-cleanup.md`
 - Date: 2026-11-23
 
 ## Overview

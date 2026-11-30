@@ -1,7 +1,7 @@
 # Phase 2f — Netcode Synchronization & Frame Alignment
 
 - Status: implemented
-- Spec: `docs/specs/phase-2f-netcode-sync.md`
+- Spec: `docs/specs/290-netcode-sync.md`
 - Date: 2026-11-25
 
 ## Overview

@@ -7,7 +7,7 @@ Full-ceremony process for AI-assisted development of Rustvania.
 - `main` — stable.
 - `dev` — integration.
 - Feature work on short-lived branches: **one branch per spec**, named
-  `<type>/<spec-slug>` (e.g. `refactor/phase-0-foundation`), branched from `dev`.
+  `<type>/<spec-slug>` (e.g. `refactor/010-foundation`), branched from `dev`.
 
 ## Feature loop (pipeline)
 

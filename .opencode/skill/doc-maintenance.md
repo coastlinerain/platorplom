@@ -104,12 +104,12 @@ sed -i 's/| Phase 2f .*/| Phase 2f | in progress |/' docs/progress.md
 
 ### Update spec status
 ```bash
-sed -i 's/status: draft/status: implemented/' docs/specs/phase-2f-netcode-sync.md
+sed -i 's/status: draft/status: implemented/' docs/specs/290-netcode-sync.md
 ```
 
 ### Update plan status + checkboxes
 ```bash
-sed -i 's/status: draft/status: implemented/' docs/plans/phase-2f-netcode-sync.md
+sed -i 's/status: draft/status: implemented/' docs/plans/290-netcode-sync.md
 # Checkboxes updated manually per box
 ```
 
@@ -127,8 +127,8 @@ After each phase:
 ## Example: Phase 2f Completion
 
 When all tests pass and code review approves:
-1. `docs/specs/phase-2f-netcode-sync.md`: status → implemented
-2. `docs/plans/phase-2f-netcode-sync.md`: status → implemented, all 24 boxes `[x]`
+1. `docs/specs/290-netcode-sync.md`: status → implemented
+2. `docs/plans/290-netcode-sync.md`: status → implemented, all 24 boxes `[x]`
 3. `docs/progress.md`: Phase 2f → done, Phase 2g next actions
 4. `docs/lessons.md`: Add SystemTime/Instant, ring buffer, tick interpolation, feature-gated binaries
-5. Commit: `docs(phase-2f): update progress, lessons, spec, plan status`
+5. Commit: `docs(290-netcode-sync): update progress, lessons, spec, plan status`
