@@ -1,7 +1,7 @@
 # Architecture Refactor: Deterministic Simulation Core + Adapter Ports — Implementation Plan
 
 - Status: draft (revision 7 — seventh-review majors/minors resolved)
-  — **Task 0 (Phase 0) implemented 2026-12-01**, all other tasks open
+  — **Tasks 0–1 (Phases 0–1) implemented 2026-12-01**, Tasks 2–9 open
 - Spec: `docs/specs/370-architecture-refactor.md`
 - Date: 2026-12-01
 - Branch: `refactor/370-architecture-refactor` (already branched from `dev`; do not create a branch)
@@ -1628,7 +1628,7 @@ Files: `Cargo.toml` (workspace member), `simulation/Cargo.toml`,
 
 #### Box 1.1 — Manifest, workspace member, crate skeleton
 
-- [ ] done
+- [x] done
 - **Acceptance**: `simulation/Cargo.toml` is exactly the manifest in "Public
   API"; workspace `members` gains `"simulation"`; `simulation/src/lib.rs` starts
   with `#![forbid(unsafe_code)]` and declares **only the Task 1 module tree**:
@@ -1642,15 +1642,42 @@ Files: `Cargo.toml` (workspace member), `simulation/Cargo.toml`,
   entry; the `--locked` CI gate fails otherwise, R5-H).
 - **Test**: `cargo tree -p metroidvania-simulation --locked -e normal` shows only
   `protocol`, `glam`, `serde`, `thiserror` (AC-2, AC-3, AC-6)
+- **Status note.** The manifest, workspace member and the `#![forbid(unsafe_code)]`
+  skeleton were landed by the `tester` in `82ac6da` (they are the compile target
+  the RED tests need). This box was closed when Box 1.2 populated the declared
+  module tree.
 - **Explain**
-  - What:
-  - Why:
-  - Rust concepts:
-  - Watch out:
+  - What: `simulation/Cargo.toml` is the pinned manifest (`package =
+    "metroidvania-simulation"`, `[lib] name = "simulation"`, `rust-version =
+    "1.85"`, normal deps `protocol`/`glam`(`serde`)/`serde`/`thiserror`, the
+    `postcard` dev-dependency only, `[lints] workspace = true`); the root
+    `Cargo.toml` lists `"simulation"` in `members`; `simulation/src/lib.rs`
+    starts with `#![forbid(unsafe_code)]` and declares exactly the Task 1 tree
+    (`config`, `types`, `rect`, `level`, `maps`, `room_graph`, `fixed_timestep`,
+    `state_machine`, `traits`, `entities::{player,bullet,nemesis}`). `Cargo.lock`
+    was re-resolved and committed with the crate entry (R5-H).
+  - Why: a crate has to exist and build before it can mirror `game`; the
+    allowlist is what AC-2/AC-3 protect, so the manifest is part of the design
+    rather than incidental wiring. Declaring only the Task 1 modules keeps the
+    skeleton honest: no `world`/`prediction` stub exists until Task 3 defines
+    them.
+  - Rust concepts: Cargo workspace membership and path dependencies; `[lib]
+    name = "simulation"` decouples the package name (`metroidvania-simulation`,
+    used by `cargo -p` and `cargo tree -p`) from the `simulation::` import path;
+    crate-level lint attributes (`#![forbid(unsafe_code)]` is stronger than
+    `deny`: it cannot be overridden downstream); `[lints] workspace = true`
+    inheriting the root clippy table; `--locked` treating `Cargo.lock` as an
+    assertion.
+  - Watch out: `thiserror = "1.0"` adds a second `thiserror` major to
+    `Cargo.lock` (`2.0.x` already comes in through `postcard -> cobs`); that is
+    the plan's pinned manifest, not an upgrade. `postcard` must stay
+    **dev-only** or the purity job fails — the `-e normal` filter is what lets
+    it exist. The Task 2/3 modules must not be declared here even as empty
+    files.
 
 #### Box 1.2 — Copy the pure modules and their tests verbatim
 
-- [ ] done
+- [x] done
 - **Acceptance**: `config`, `types`, `rect`, `level`, `maps`, `room_graph`,
   `fixed_timestep`, `state_machine`, `traits`, `entities/{player,bullet,nemesis}`
   are copied from `game/` with `game::` → `crate::` and no behavior change;
@@ -1665,14 +1692,38 @@ Files: `Cargo.toml` (workspace member), `simulation/Cargo.toml`,
 - **Test**: `cargo test -p metroidvania-simulation` has the same assertion count
   as `cargo test -p game` before the copy (AC-29)
 - **Explain**
-  - What:
-  - Why:
-  - Rust concepts:
-  - Watch out:
+  - What: the fourteen `game/src` files (`config`, `types`, `rect`, `level`,
+    `maps`, `room_graph`, `fixed_timestep`, `state_machine`, `traits`,
+    `entities/{mod,player,bullet,nemesis}`) plus `lib.rs` were copied to
+    `simulation/src`, and `game/tests/state_machine.rs` became
+    `simulation/tests/state_machine.rs` with its two imports re-pointed
+    `game::` → `simulation::`. All inline `#[cfg(test)] mod tests` moved with
+    their modules; the moved `is_newer_seq` and its five `is_newer_seq_*`
+    tests live in `simulation/src/lib.rs` under `#[cfg(test)] mod
+    is_newer_seq_tests`. `game/src` already used `crate::` internally, so the
+    only source edits were the integration-test imports; `room_graph.rs` already
+    carried the transitional `pub use protocol::Direction;`.
+  - Why: Phase 1 is a copy, not a rewrite (AC-29: identical assertion count).
+    Keeping the unit tests next to the copied code means the later `game`
+    deletion removes no uncovered code, and leaving `game/` byte-identical keeps
+    the behaviour net and the consumer imports untouched at this boundary.
+  - Rust concepts: inline `#[cfg(test)]` modules are compiled into the same crate
+    and can reach private items, which is why they survive the copy unchanged;
+    `crate::` paths resolve against the new crate root automatically; an
+    integration test is a separate crate, so it must import the library by its
+    external name (`use simulation::…`); `pub use protocol::Direction;` is a
+    nominal re-export (the `compile_test` test proves coercion to
+    `protocol::Direction` works with no `From` impl).
+  - Watch out: `parity.rs` compares `#[test]` names and `assert*!` counts
+    **per file**, so any reformatting or "cleanup" of a copied test changes the
+    assertion count and fails. The integration test's doc comment still mentions
+    `game::state_machine`, but comments are stripped before the `game::` scan.
+    `simulation/src/lib.rs` must keep exactly the same seven assertions as
+    `game/src/lib.rs`.
 
 #### Box 1.3 — Purity and zero-dependency CI job
 
-- [ ] done
+- [x] done
 - **Acceptance**: `.github/workflows/ci.yml` gains a `purity` job (Rust 1.85.0)
   that fails on: (a) a denied crate in `cargo tree -p metroidvania-simulation
   --locked -e normal` (`macroquad|laminar|postcard|rand|tokio|crossbeam|serde_json|log|tracing`)
@@ -1692,25 +1743,72 @@ Files: `Cargo.toml` (workspace member), `simulation/Cargo.toml`,
   seeing the script exit non-zero.
 - **Test**: CI job `purity`; local `rg` commands from the spec (AC-2, AC-7,
   AC-8, AC-9, AC-10)
+- **Status note.** The `purity` CI job and the transcribing `simulation/tests/
+  purity.rs` target were landed by the `tester` in `82ac6da`. This box was closed
+  by keeping all five purity tests green with the copied sources: no denied
+  crate, no `HashMap`/`HashSet`, no clocks/threads/IO, no transcendentals or
+  glam vector ops, no logging, and `format!` only under `#[cfg(test)]`.
 - **Explain**
-  - What:
-  - Why:
-  - Rust concepts:
-  - Watch out:
+  - What: `.github/workflows/ci.yml` gained a `purity` job on Rust 1.85.0 that
+    (a) rejects `macroquad|laminar|postcard|rand|tokio|crossbeam|serde_json|log|
+    tracing` in `cargo tree -p metroidvania-simulation --locked -e normal`, then
+    runs `cargo test -p metroidvania-simulation --locked --test purity`, whose
+    five tests transcribe (a)-(e): the manifest allowlist, the normal-edge
+    denylist, `HashMap`/`HashSet`, clocks/threads/sockets/files/env,
+    transcendentals and glam vector ops, and `println!`/`log::`/`format!` outside
+    `#[cfg(test)]`. Comments are stripped before matching.
+  - Why: AC-2/AC-7..AC-10 require a deterministic, I/O-free core. A written rule
+    that CI does not execute is a suggestion, so the same checks live in a CI job
+    and in a developer-runnable Rust test. `-e normal` is the deliberate M6
+    decision: `postcard` is a dev-dependency for byte tests and the zero
+    **runtime** dependency rule is the actual guarantee (Open Questions #4).
+  - Rust concepts: `cargo tree -e normal` filters to library edges that ship, as
+    opposed to build/dev edges; `std::process::Command` invokes that audit from a
+    test; source auditing by `std::fs` + line filtering is a tiny hand-rolled
+    "lint"; `env!("CARGO_MANIFEST_DIR")` anchors paths to the crate rather than
+    cwd (B6).
+  - Watch out: the `-e normal` string must never be dropped — without it the
+    legitimate `postcard` dev-dependency makes the literal AC-2 wording fail. The
+    denylist is substring-based, so a new source file must avoid these tokens
+    even in identifiers; comments are exempt because whole `//` lines are
+    removed first. `format!` is split at the first `#[cfg(test)]`, so production
+    code must not use it before the test module.
 
 #### Box 1.4 — Task 1 gate
 
-- [ ] done
+- [x] done
 - **Acceptance**: `cargo build/test -p metroidvania-simulation`,
   `cargo test --workspace`, `cargo fmt --check --all`,
   `cargo clippy --all-targets --workspace -- -D warnings`, purity job green.
   No consumer import changed.
 - **Test**: workspace gate
+- **Result.** `cargo test -p metroidvania-simulation --locked`: **75 passed,
+  0 failed** (49 lib unit tests, 6 moved `state_machine` integration tests, 10
+  `compile_test`, 5 `parity`, 5 `purity`). `cargo test --workspace --locked`:
+  **328 passed, 0 failed**. `cargo fmt --check --all` clean;
+  `cargo clippy --all-targets --all-features --workspace --locked -- -D
+  warnings` clean. `cargo tree -p metroidvania-simulation --locked -e normal` is
+  `protocol`, `glam`, `serde`, `thiserror`. `parity.rs`'s
+  `consumers_do_not_import_simulation_yet` confirms no consumer import moved.
+  **Handoff:** the CI `purity` job itself cannot be observed here (pushing is the
+  orchestrator's job); its two local halves (`cargo tree` denylist and
+  `--test purity`) are both green.
 - **Explain**
-  - What:
-  - Why:
-  - Rust concepts:
-  - Watch out:
+  - What: no production edit; this box records the gate run. The only files
+    added are the copied modules, the moved integration test and the filled
+    Explain notes.
+  - Why: the plan's hard rule 3 — never leave a task boundary red. Task 1 is
+    additive, so the gate must show `game` and every consumer still pass while
+    the new crate passes its own AC-29 parity and Box 1.3 purity checks.
+  - Rust concepts: `--all-targets` lints test/bench targets too (the integration
+    tests are their own crates); `-D warnings` turns a clippy suggestion into a
+    build failure; `--locked` makes the committed lockfile part of the gate;
+    `cargo test --workspace` treats every member as one verification surface.
+  - Watch out: `cargo test --workspace` also runs `e2e`, which links the
+    unchanged `game`, so "no consumer change" is verified behaviourally rather
+    than only by `rg`. The new crate's test count is additive: the same 75
+    assertions now exist twice (once in `game`, once in `simulation`) until
+    Task 9 deletes the old copy.
 
 ### Task 2 — Ports and value types (Phase 2)
 
