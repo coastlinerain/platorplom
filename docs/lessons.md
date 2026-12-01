@@ -672,3 +672,29 @@ Running journal of Rust concepts encountered while building Rustvania.
 - **Where**: `Cargo.toml` (`resolver = "3"`), `Cargo.lock` (`postcard` 1.2.0 → 1.1.3, `fontdue` 0.9.5 → 0.9.3).
 - **What it is**: Cargo's v3 resolver prefers dependency versions compatible with each package's `rust-version`. With `rust-version = "1.85"` it re-resolved `postcard` down to the pinned 1.1.3 automatically. It **cannot** do that when the dependency declares no `rust-version` (or lies about it): `fontdue` 0.9.5 silently requires `cast_signed` (stable 1.87), so the only fix is an explicit `cargo update -p fontdue --precise 0.9.3`. `cast_signed`/`cast_unsigned` and let chains are the two "looks like plain Rust, is not" traps here.
 - **Gotcha / insight**: transitive crates reached only through a rendering stack (`macroquad → fontdue`) can raise the real MSRV of the whole workspace; the workspace's own manifests say nothing about it. Diagnostics come from `cargo build --workspace` on the pinned toolchain and `cargo tree -i <crate>` to find the path. A lockfile *downgrade* is the correct move when a pin is the goal and the non-goal only forbids upgrades — and it must be committed, because CI now runs `--locked`.
+
+## refactor: 370 architecture refactor — Task 1 (2026-12-01)
+
+### `[lib] name` decouples the package name from the import path (2026-12-01)
+
+- **Where**: `simulation/Cargo.toml` (`name = "metroidvania-simulation"`, `[lib] name = "simulation"`), root `Cargo.toml` member list.
+- **What it is**: a package can declare a library target whose crate name differs from the package name. `cargo -p metroidvania-simulation` and `cargo tree -p metroidvania-simulation` select the package, while source code writes `use simulation::…` because the library target is named `simulation`. This is the same split as `metroidvania-rust` (`[lib] name = "metroidvania_rust"`).
+- **Gotcha / insight**: the two names are used in different places and mixing them is a common failure: `cargo -p simulation` finds no package, and `use metroidvania_simulation::…` finds no crate (Rust identifiers cannot contain `-`, so Cargo would expose it as `metroidvania_simulation`). A workspace member must also be listed by its **directory** in `members`; adding the crate directory is not enough if the glob/member path is wrong.
+
+### Inline `#[cfg(test)]` modules versus integration-test crates (2026-12-01)
+
+- **Where**: `simulation/src/*.rs` (copied `mod tests` blocks) versus `simulation/tests/state_machine.rs`.
+- **What it is**: `#[cfg(test)] mod tests { … }` inside a source file is compiled as part of the crate, so it can reach private items and moves with the code verbatim — that is why Box 1.2 copies the modules and their tests together and `parity.rs` can compare per-file assertion counts. A file under `tests/` is a **separate crate** that links the library; it can only see the public API and must import it by the external name (`use simulation::state_machine::…`).
+- **Gotcha / insight**: the copy is only validated at compile time; an `assert!` count is a crude but cheap "same tests moved" check (`parity.rs`). When copying an integration test, `use game::` must become `use simulation::` — the library's name, not the package's — or the test target fails to resolve the crate. The same file is auto-discovered by Cargo, so leaving it in both directories would run the same assertions twice.
+
+### A re-export is a nominal alias; prove it with a coercion (2026-12-01)
+
+- **Where**: `simulation/src/room_graph.rs` (`pub use protocol::Direction;`), `simulation/tests/compile_test.rs::direction_is_a_reexport_of_the_protocol_type`.
+- **What it is**: `pub use protocol::Direction;` does not define a new type; it publishes another crate's type under this module's path, so `simulation::room_graph::Direction` and `protocol::Direction` are the **same nominal type**. The test proves it by passing one directly to a function expecting the other (`fn coerce(d: Direction) -> protocol::Direction { d }`) — no `From`, no clone, no conversion.
+- **Gotcha / insight**: a copied `enum` that merely *looks* identical would fail that coercion at compile time, which is exactly the regression the test guards against. Re-exports also preserve visibility and docs: deleting the underlying item breaks every re-export path at once, so the transitional alias in `game` must be removed in the same change that deletes `game` (Task 9).
+
+### Auditing source trees from a test: `CARGO_MANIFEST_DIR` plus comment stripping (2026-12-01)
+
+- **Where**: `simulation/tests/parity.rs`, `simulation/tests/purity.rs`.
+- **What it is**: both tests read files through `std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))` and never `std::env::current_dir()`, because Cargo runs each test binary with the **crate** directory as cwd and `cargo test -p X` may be invoked from anywhere. Tokens are matched after dropping whole `//` lines, so a doc comment may mention `game::` or `std::time` without failing the audit; the `format!` audit splits at the first `#[cfg(test)]` so production code is checked separately from tests.
+- **Gotcha / insight**: the denylist is substring-based, so a new identifier can trip it accidentally; comments are the escape hatch, not string literals. `env!("CARGO_MANIFEST_DIR")` is a compile-time constant baked into the test binary, so the path is correct even when the test binary runs from `target/debug/deps`. The same anchor is why the parity test can compare `game/` and `simulation/` from one crate.

@@ -2,7 +2,7 @@
 
 Working memory for the project. **Update this at the end of every task.**
 
-> Last updated: 2026-12-01 (architecture refactor Task 0 / Phase 0 COMPLETE — Rust 1.85.0 pinned, `Direction` moved to `protocol`; 253 tests green on the pinned toolchain; next: Task 1 (`simulation` skeleton))
+> Last updated: 2026-12-01 (architecture refactor Task 1 / Phase 1 COMPLETE — `simulation` crate created alongside `game` with the pure modules + tests copied verbatim; 328 workspace tests green; next: Task 2 (ports and value types))
 
 ## Current status
 
@@ -160,15 +160,40 @@ remain.
       `--all-targets --all-features --workspace -D warnings` clean;
       `cargo tree -p protocol --depth 1 -e normal` = `protocol -> serde`
 - [ ] Handoff: CI `quality` run on the branch (orchestrator pushes)
-- [ ] Next: Task 1 — create `simulation` alongside `game` (Boxes 1.1–1.6)
+
+## Architecture refactor Task 1 — `simulation` crate (`refactor/370-architecture-refactor`)
+
+Plan: `docs/plans/370-architecture-refactor.md` (Boxes 1.1–1.4). **Task 1 = Phase 1**;
+Tasks 2–9 remain. `game/` and every consumer are untouched (AC-29), so this is a
+purely additive crate.
+
+- [x] Box 1.1 — `simulation/Cargo.toml` (`metroidvania-simulation`, `[lib] name =
+      "simulation"`, deps `protocol`/`glam[serde]`/`serde`/`thiserror`, `postcard`
+      dev-only, `[lints] workspace = true`), root member, `#![forbid(unsafe_code)]`
+      skeleton, `Cargo.lock` committed (landed by the tester in `82ac6da`)
+- [x] Box 1.2 — copied 14 `game/src` modules (inline `#[cfg(test)] mod tests`
+      included) and moved `game/tests/state_machine.rs` →
+      `simulation/tests/state_machine.rs` (`use simulation::…`); `is_newer_seq` +
+      its five tests moved to `simulation/src/lib.rs`; `parity.rs` proves identical
+      per-file assertion counts and no `game::` (AC-29)
+- [x] Box 1.3 — `purity` CI job + `simulation/tests/purity.rs` green: normal-edge
+      denylist (`-e normal`, M6), no `HashMap`/`HashSet`, no clocks/threads/IO, no
+      transcendentals/glam vector ops, no logging, `format!` only under
+      `#[cfg(test)]`
+- [x] Box 1.4 — gate green: 75 `simulation` tests, 328 workspace tests, fmt and
+      clippy (`--all-targets --all-features --workspace -D warnings`) clean;
+      `cargo tree -p metroidvania-simulation --locked -e normal` =
+      `protocol`, `glam`, `serde`, `thiserror`
+- [ ] Handoff: CI `purity` job run on the branch (orchestrator pushes)
+- [ ] Next: Task 2 — ports and value types (Boxes 2.1–2.6)
 
 ## Next actions (top = do first)
 
-1. **Architecture refactor — Task 1** (`docs/plans/370-architecture-refactor.md`):
-   create `simulation` (manifest + module skeleton, copy pure modules + tests
-   verbatim, purity CI job). Task 0 is green but the branch is not pushed.
-   Open question to settle first: Task 1's new code must also build on 1.85.0 —
-   no let chains in `simulation`.
+1. **Architecture refactor — Task 2** (`docs/plans/370-architecture-refactor.md`):
+   ports (`Renderer`, `InputSource`, `TimeSource`, `NetworkTransport`) and the
+   value types (`InputFrame`, `RenderFrame`, `WorldSnapshot`, `Config`) in
+   `simulation`. Task 1 is green but the branch is not pushed. Keep everything
+   on Rust 1.85: no let chains, no `cast_signed`/`cast_unsigned`.
 2. **Merge spec 3 → dev** — `feat/350-authoritative-room-membership` is complete and
    green (247 passed / 3 ignored; fmt + clippy clean; grep clean). The owner
    validates, then opens/merges the PR. Do not merge from the agent.
