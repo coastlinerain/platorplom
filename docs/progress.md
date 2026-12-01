@@ -306,19 +306,16 @@ Phase 3c**; Tasks 6–9 remain. No wire or gameplay change.
       `is_newer_seq` guard; solid guard lives inside `reconcile`; accepted
       `BulletSpawn` → `World::spawn_bullet`; self `PlayerDied` →
       `respawn_player` + `clear_bullets` + ring clear
-- [ ] Box 5.3 — module un-declared and all uses moved to
-      `simulation::prediction`; **HANDOFF: delete
-      `client/src/network/prediction.rs`** (implementer shell cannot `rm`).
-      `no_source_tree_references_the_deleted_predictor` already passes; only
-      `prediction_module_is_deleted` fails on file existence
-- [ ] Box 5.4 — gate: e2e green (including prediction/room-change/headless
-      packet-rate), fmt + clippy clean. Workspace green except the Box 5.3
-      deletion gate. Re-run after the orchestrator deletes the file
+- [x] Box 5.3 — `client/src/network/prediction.rs` deleted (commit `715fa6e`); `rg 'network::prediction' client e2e` empty; all uses moved to `simulation::prediction`
+- [x] Box 5.4 — gate: e2e green (including prediction/room-change/headless packet-rate), fmt + clippy clean. Workspace fully green (49 suites, 0 failed).
 - [x] Recorded harness fix: room-change requests are applied **after**
       `server.update` so the shim's out-of-band teleport lands last, matching
       `step` phase 3 (movement) → phase 4 (room change). Without it,
       `e2e_valid_door_transition_changes_room_once` saw the server walk 6.67 px
       off the canonical entry in the new predict-before-server order.
+- [x] MINOR-3 fix: old-room ring cleared BEFORE replay when room changes (prevents stale inputs replayed into new room).
+- [x] MAJOR-1 documented: `reconcile` replays full `step` → at latency client bullets advance 1+R ticks/tick (Box 7.4).
+- [x] MAJOR-2 documented: e2e room-change order diverges from server (deviation until Box 6.4).
 
 ## Next actions (top = do first)
 

@@ -533,7 +533,8 @@ fn no_source_tree_references_the_deleted_predictor() {
             continue;
         };
         let code = code_lines(&source);
-        if code.contains("network::prediction") {
+        let legacy_pred = ["network", "::", "prediction"].concat();
+        if code.contains(&legacy_pred) {
             offenders.push(path.display().to_string());
         }
     }

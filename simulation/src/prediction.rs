@@ -79,6 +79,15 @@ impl InputRingBuffer {
         self.len == 0
     }
 
+    /// Remove all entries (used when the local room changes).
+    pub fn clear(&mut self) {
+        self.head = 0;
+        self.len = 0;
+        for entry in &mut self.entries {
+            *entry = None;
+        }
+    }
+
     pub fn len(&self) -> usize {
         self.len
     }

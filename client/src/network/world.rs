@@ -174,6 +174,13 @@ fn apply_own_player_pos(
     }
 
     let before_room = world.snapshot_room();
+    let room_changed = before_room != (level_x, level_y);
+    if room_changed {
+        // Clear the old-room ring *before* replay so stale inputs aren't
+        // replayed into the new room (Box 5.2 intent / MINOR-3 fix).
+        world.input_buffer.clear();
+    }
+
     let correction = PlayerCorrection {
         player_id: world.player_id,
         room: (level_x, level_y),
@@ -188,7 +195,7 @@ fn apply_own_player_pos(
         &correction,
     );
 
-    if world.snapshot_room() != before_room {
+    if room_changed {
         world.on_local_room_changed();
     }
 }

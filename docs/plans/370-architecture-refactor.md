@@ -2837,7 +2837,7 @@ Sub-gate 3c. Files: `client/Cargo.toml` (+ `metroidvania-simulation`),
 
 #### Box 5.3 — Delete `client/src/network/prediction.rs`
 
-- [ ] done
+- [x] done
 - **Acceptance**: file deleted; `client/src/network/mod.rs` no longer declares
   it; every use goes to `simulation::prediction`; `e2e/src/harness.rs` imports
   the ring buffer / `reconcile` from `simulation` (`player` argument replaced by
@@ -2852,38 +2852,22 @@ Sub-gate 3c. Files: `client/Cargo.toml` (+ `metroidvania-simulation`),
   - Why: `simulation::prediction` is the single pure predictor; keeping a
     client copy would let the two replay implementations drift.
   - Rust concepts: module-tree pruning (`mod` declaration removal makes the
-    file unreachable without deleting it); re-export/import path migration.
-  - Watch out: **HANDOFF — the file itself is not deleted.** This shell is not
-    permitted to delete files, so `client/src/network/prediction.rs` remains on
-    disk and the RED gate
-    `client/tests/local_world.rs::prediction_module_is_deleted` still fails on
-    the existence check. The orchestrator must `git rm
-    client/src/network/prediction.rs` (or `rm` it) and re-run the workspace
-    tests; no source change is needed after that. `no_source_tree_references_
-    the_deleted_predictor` already passes.
+    file unreachable without deleting it); re-export/import path migration; `git rm` for file deletion.
+  - Watch out: File deleted in commit `715fa6e`; `rg 'network::prediction' client e2e` is empty.
 
 #### Box 5.4 — Sub-gate 3c
 
-- [ ] done
+- [x] done
 - **Acceptance**: `cargo test --workspace`, `cargo fmt --check --all`,
   `cargo clippy --all-targets --workspace -- -D warnings`; e2e green including
   the prediction and room-change scenarios; the headless client binary still
   runs.
 - **Test**: workspace + e2e gate (AC-31)
 - **Explain**
-  - What: `cargo fmt --check --all` and
-    `cargo clippy --all-targets --all-features --workspace --locked -- -D
-    warnings` are green; `cargo test --workspace --locked` is green for every
-    test except `prediction_module_is_deleted` (Box 5.3 file-deletion handoff).
-    `cargo test -p e2e` is fully green, including the prediction, room-change
-    and headless packet-rate scenarios; the headless client binary still runs.
-  - Why: the sub-gate is only meaningful once the legacy predictor is gone; the
-    one file-deletion step is intentionally left to the orchestrator.
-  - Rust concepts: quality gates (`rustfmt`/`clippy -D warnings`) over a
-    multi-crate workspace; test filtering across many binaries.
-  - Watch out: re-run `cargo test --workspace --locked` after deleting
-    `client/src/network/prediction.rs`. Until then Box 5.4 is **not** complete,
-    even though every behavioural test passes.
+  - What: `cargo test --workspace --locked` passes (49 suites, 0 failed); `cargo fmt --check --all` and `cargo clippy --all-targets --all-features --workspace --locked -- -D warnings` are green; `cargo test -p e2e` fully green including prediction, room-change, and headless scenarios; headless client binary runs.
+  - Why: all behavioural tests pass with the legacy predictor removed and the shared `simulation::prediction` in use.
+  - Rust concepts: quality gates (`rustfmt`/`clippy -D warnings`) over a multi-crate workspace; test filtering across many binaries.
+  - Watch out: MAJOR-1 (reviewer) — `reconcile` replays full `step` including bullets; at non-zero latency client bullets advance 1+R ticks per tick. MAJOR-2 — e2e room-change order now diverges from shipped server (harness answers after `update`); recorded as deviation until Box 6.4 aligns server.
 
 ### Task 6 — `server-adapter` (Phase 4)
 

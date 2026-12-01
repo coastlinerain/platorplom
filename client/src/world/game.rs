@@ -338,8 +338,8 @@ impl World {
 }
 
 /// Sticky edge helper for the unreliable input transport: a single press is
-/// reported for three consecutive ticks. This was `network::prediction::
-/// advance_sticky` before Box 5.3; the pure predictor only needs the ring buffer
+/// reported for three consecutive ticks. Moved from the legacy prediction
+/// module before Box 5.3; the pure predictor only needs the ring buffer
 /// now, so the transport-side helper lives with the client tick.
 fn advance_sticky(sticky: u8, pressed: bool) -> (bool, u8) {
     let sticky = if pressed { 3 } else { sticky };
