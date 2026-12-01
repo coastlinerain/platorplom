@@ -1,23 +1,36 @@
 #![forbid(unsafe_code)]
-//! Deterministic, I/O-free simulation core (Task 1).
+//! Deterministic, I/O-free simulation core.
 //!
-//! Task 1 (Phase 1) creates this crate alongside `game` by copying the pure
-//! modules and their inline `#[cfg(test)] mod tests` here. `game` and every
-//! consumer stay untouched until later phases. The Task 2 modules (`input`,
-//! `output`, `snapshot`, `render`) and the Task 3 modules (`world`, `prediction`)
-//! are deliberately not declared yet: an empty module would be dead code and a
+//! Task 1 (Phase 1) created this crate alongside `game` by copying the pure
+//! modules and their inline `#[cfg(test)] mod tests` here. Task 2 adds the
+//! value types and the four adapter ports (`input`, `output`, `snapshot`,
+//! `render`, plus the port traits in `traits`). `game` and every consumer stay
+//! untouched until later phases. The Task 3 modules (`world`, `prediction`) are
+//! deliberately not declared yet: an empty module would be dead code and a
 //! false claim that `step` exists.
 
 pub mod config;
 pub mod entities;
 pub mod fixed_timestep;
+pub mod input;
 pub mod level;
 pub mod maps;
+pub mod output;
 pub mod rect;
+pub mod render;
 pub mod room_graph;
+pub mod snapshot;
 pub mod state_machine;
 pub mod traits;
 pub mod types;
+
+pub use input::{InputFrame, InputIntent};
+pub use output::{BulletSpawn, InputAck, PlayerHit, RoomChange, SimulationOutput};
+pub use render::{BulletView, PlayerView, RenderFrame};
+pub use snapshot::{BulletSnapshot, PlayerSnapshot, WorldSnapshot};
+pub use traits::{
+    InboundPacket, InputSource, NetworkTransport, PeerId, Renderer, TimeSource, TransportError,
+};
 
 /// Wrapping-aware sequence comparison. Returns `true` when `a` is newer than `b`
 /// by 1..32767 (inclusive), `false` otherwise (including equal and older).

@@ -7,6 +7,46 @@ pub const MAP_WIDTH: usize = 20;
 pub const MAP_HEIGHT: usize = 12;
 pub const TICK_HZ: u32 = 60;
 
+/// The fixed simulation step. `step` always advances exactly this much, so it
+/// takes no `dt` argument. Pinning the `f32` bits (see `tick_dt_bits`) keeps
+/// every platform on the same arithmetic.
+pub const TICK_DT: f32 = 1.0 / 60.0; // bits 0x3C88_8889
+
+/// Stable player identifier. Aliases (not newtypes) in this phase: ordering and
+/// the wire format stay defined by the integer.
+pub type PlayerId = u8;
+
+/// Global bullet identifier, wire-compatible with the existing `BulletSpawn`.
+pub type BulletId = u16;
+
+/// Tunables the deterministic tick reads. Defaults reproduce today's named
+/// constants exactly; `TICK_HZ`/`TICK_DT` are deliberately *not* fields.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Config {
+    pub gravity: f32,
+    pub jump_force: f32,
+    pub move_speed: f32,
+    pub bullet_speed: f32,
+    pub shoot_cooldown_ticks: u8,
+    pub room_change_cooldown_ticks: u8,
+    pub door_lead_tolerance_px: f32,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            gravity: GRAVEDAD,
+            jump_force: SALTO_FUERZA,
+            move_speed: VELOCIDAD,
+            bullet_speed: BULLET_SPEED,
+            // Legacy server fired only every 5 ticks; no named constant existed.
+            shoot_cooldown_ticks: 5,
+            room_change_cooldown_ticks: ROOM_CHANGE_COOLDOWN_TICKS,
+            door_lead_tolerance_px: DOOR_LEAD_TOLERANCE_PX,
+        }
+    }
+}
+
 /// Approximate client render frame rate. Distinct from `TICK_HZ` (the fixed
 /// simulation rate): reconciliation replay and interpolation use `TICK_HZ`, not
 /// this. Named `RENDER_HZ` to reflect the display-refresh semantics. Currently

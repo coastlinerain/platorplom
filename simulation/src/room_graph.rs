@@ -4,6 +4,7 @@
 // against `Door::server_trigger`) and the client (detection against the raw
 // `Door::trigger`) derive "is the player at this door" from this data.
 
+use crate::config::Config;
 use crate::rect::Rect;
 
 /// Room coordinates in the same convention as the server's `coords` and the
@@ -38,12 +39,13 @@ pub struct Door {
 
 impl Door {
     /// Server-side validation rect: the geometric `trigger` grown by
-    /// `DOOR_LEAD_TOLERANCE_PX` on the approach edge (East: left, West: right,
-    /// South: top, North: bottom), so a request issued on the predicted-first
-    /// client tick still validates against the slightly-behind authoritative
-    /// position. The client's `door_at` uses the raw `trigger`, never this.
-    pub fn server_trigger(&self) -> Rect {
-        let tol = crate::config::DOOR_LEAD_TOLERANCE_PX;
+    /// `config.door_lead_tolerance_px` on the approach edge (East: left,
+    /// West: right, South: top, North: bottom), so a request issued on the
+    /// predicted-first client tick still validates against the slightly-behind
+    /// authoritative position. The client's `door_at` uses the raw `trigger`,
+    /// never this.
+    pub fn server_trigger(&self, config: &Config) -> Rect {
+        let tol = config.door_lead_tolerance_px;
         let t = self.trigger;
         match self.direction {
             Direction::East => Rect::new(t.x - tol, t.y, t.w + tol, t.h),
@@ -150,10 +152,17 @@ impl RoomGraph {
     }
 
     /// Server-side validation: a door exists for `(from, direction)` and the
-    /// authoritative player rect overlaps its lead-expanded `server_trigger`.
-    pub fn can_enter(&self, from: RoomCoords, direction: Direction, player_rect: Rect) -> bool {
+    /// authoritative player rect overlaps its lead-expanded `server_trigger`
+    /// (expanded by `config.door_lead_tolerance_px`).
+    pub fn can_enter(
+        &self,
+        from: RoomCoords,
+        direction: Direction,
+        player_rect: Rect,
+        config: &Config,
+    ) -> bool {
         self.door(from, direction)
-            .map(|d| d.server_trigger().overlaps(&player_rect))
+            .map(|d| d.server_trigger(config).overlaps(&player_rect))
             .unwrap_or(false)
     }
 }
@@ -167,6 +176,7 @@ impl Default for RoomGraph {
 #[cfg(test)]
 mod tests {
     use super::{Direction, Door, RoomGraph};
+    use crate::config::Config;
     use crate::level::Level;
     use crate::maps::Map;
     use crate::rect::Rect;
@@ -329,31 +339,39 @@ mod tests {
     #[test]
     fn room_graph_can_enter_true_at_each_trigger() {
         let graph = RoomGraph::new();
+        let config = Config::default();
 
         for door in table() {
             let rect = Rect::new(door.trigger.x + 4.0, door.trigger.y + 1.0, 30.0, 38.0);
             assert!(
-                graph.can_enter(door.from, door.direction, rect),
+                graph.can_enter(door.from, door.direction, rect, &config),
                 "can_enter false for {:?} from {:?}",
                 door.direction,
                 door.from
             );
         }
 
-        assert!(graph.can_enter((0, 0), Direction::East, Rect::new(766.0, 320.0, 30.0, 38.0)));
+        assert!(graph.can_enter(
+            (0, 0),
+            Direction::East,
+            Rect::new(766.0, 320.0, 30.0, 38.0),
+            &config
+        ));
     }
 
     /// G6 — the same direction is not enterable when the rect is far away.
     #[test]
     fn room_graph_can_enter_false_away_from_trigger() {
         let graph = RoomGraph::new();
+        let config = Config::default();
 
         for door in table() {
             assert!(
                 !graph.can_enter(
                     door.from,
                     door.direction,
-                    Rect::new(100.0, 200.0, 30.0, 38.0)
+                    Rect::new(100.0, 200.0, 30.0, 38.0),
+                    &config
                 ),
                 "can_enter true for {:?} from {:?} at (100, 200)",
                 door.direction,
@@ -442,6 +460,7 @@ mod tests {
     #[test]
     fn door_server_trigger_expands_approach_edge() {
         let graph = RoomGraph::new();
+        let config = Config::default();
 
         let expected = [
             (
@@ -468,7 +487,7 @@ mod tests {
 
         for (from, direction, expected_rect) in expected {
             let door = graph.door(from, direction).expect("door in table");
-            let expanded = door.server_trigger();
+            let expanded = door.server_trigger(&config);
 
             assert_eq!(
                 expanded, expected_rect,
@@ -494,30 +513,63 @@ mod tests {
     #[test]
     fn can_enter_accepts_within_lead_tolerance() {
         let graph = RoomGraph::new();
+        let config = Config::default();
 
         // East (0,0): right edge 760, expanded left edge 752.
-        assert!(graph.can_enter((0, 0), Direction::East, Rect::new(730.0, 320.0, 30.0, 38.0)));
-        assert!(!graph.can_enter((0, 0), Direction::East, Rect::new(700.0, 320.0, 30.0, 38.0)));
+        assert!(graph.can_enter(
+            (0, 0),
+            Direction::East,
+            Rect::new(730.0, 320.0, 30.0, 38.0),
+            &config
+        ));
+        assert!(!graph.can_enter(
+            (0, 0),
+            Direction::East,
+            Rect::new(700.0, 320.0, 30.0, 38.0),
+            &config
+        ));
 
         // West (1,0): expanded right edge 48.
-        assert!(graph.can_enter((1, 0), Direction::West, Rect::new(42.0, 320.0, 30.0, 38.0)));
-        assert!(!graph.can_enter((1, 0), Direction::West, Rect::new(50.0, 320.0, 30.0, 38.0)));
+        assert!(graph.can_enter(
+            (1, 0),
+            Direction::West,
+            Rect::new(42.0, 320.0, 30.0, 38.0),
+            &config
+        ));
+        assert!(!graph.can_enter(
+            (1, 0),
+            Direction::West,
+            Rect::new(50.0, 320.0, 30.0, 38.0),
+            &config
+        ));
 
         // South (0,0): expanded top edge 432.
         assert!(graph.can_enter(
             (0, 0),
             Direction::South,
-            Rect::new(305.0, 400.0, 30.0, 38.0)
+            Rect::new(305.0, 400.0, 30.0, 38.0),
+            &config
         ));
         assert!(!graph.can_enter(
             (0, 0),
             Direction::South,
-            Rect::new(305.0, 390.0, 30.0, 38.0)
+            Rect::new(305.0, 390.0, 30.0, 38.0),
+            &config
         ));
 
         // North (0,1): expanded bottom edge 48.
-        assert!(graph.can_enter((0, 1), Direction::North, Rect::new(305.0, 44.0, 30.0, 38.0)));
-        assert!(!graph.can_enter((0, 1), Direction::North, Rect::new(305.0, 50.0, 30.0, 38.0)));
+        assert!(graph.can_enter(
+            (0, 1),
+            Direction::North,
+            Rect::new(305.0, 44.0, 30.0, 38.0),
+            &config
+        ));
+        assert!(!graph.can_enter(
+            (0, 1),
+            Direction::North,
+            Rect::new(305.0, 50.0, 30.0, 38.0),
+            &config
+        ));
     }
 
     /// G12 — `door_at` stays on the raw geometric trigger: the exact rects

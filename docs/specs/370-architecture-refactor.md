@@ -200,7 +200,8 @@ The client adapter builds a `RenderFrame` from:
 
 - the local player's current snapshot, `alpha` from the accumulator, and the renderer's cached previous local position;
 - remote players after tick-based interpolation with `INTERPOLATION_DELAY_TICKS`;
-- active bullets from the local world.
+- active bullets from the local world;
+- the room whose level must be drawn (`frame.room`): the renderer no longer owns the level matrix, so the frame names the room (spec amendment B1, also recorded in the `RenderFrame` code block).
 
 `Renderer::draw(&RenderFrame)` sees no `World`, no cooldowns, no `seq` and no simulation internals. The renderer owns its own previous-frame state for local lerp. A `NullRenderer` is valid for headless mode.
 
