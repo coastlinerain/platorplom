@@ -4,7 +4,7 @@
 - Date: 2026-12-01
 - Branch: `refactor/370-architecture-refactor`
 - Plan: `docs/plans/370-architecture-refactor.md`
-- ADRs to record: ADR-0005 (layering and ports), ADR-0006 (f32 determinism contract)
+- ADRs to record: ADR-0005 (simulation core has no serialization backend), ADR-0006 (f32 determinism contract), ADR-0007 (simulation layering and adapter ports)
 
 ## Summary
 
@@ -866,7 +866,7 @@ Every phase is a sequence of commits on `refactor/370-architecture-refactor`, br
 
 ### Phase 7 — Cleanup and docs
 
-**Work.** Delete `game/`; delete duplicated server/client modules; ensure binaries are thin; move client-only config constants out of `simulation` if still there; run `cargo fmt`/`clippy`/`test`; update `README.md`, `docs/progress.md`, `docs/lessons.md`; set this spec to `implemented`; write ADR-0005/0006.
+**Work.** Delete `game/`; delete duplicated server/client modules; ensure binaries are thin; move client-only config constants out of `simulation` if still there; run `cargo fmt`/`clippy`/`test`; update `README.md`, `docs/progress.md`, `docs/lessons.md`; set this spec to `implemented`; write ADR-0005/0006/0007.
 
 **Gate.** `cargo test --workspace --locked`, `cargo clippy --all-targets --workspace -- -D warnings`, `cargo fmt --check --all`; zero-dep audit; no dead code; no `game` references.
 
@@ -950,7 +950,7 @@ Before deleting `ServerWorld::update`/client `World`, record at least these scen
 | AC-40 | `rust-toolchain.toml` pins `1.85.0`; all crates declare `rust-version = "1.85"` |
 | AC-41 | CI determinism job runs on `ubuntu-24.04` and `ubuntu-24.04-arm`; artifacts byte-identical |
 | AC-42 | CI determinism job sets no `RUSTFLAGS`; forbids `target-cpu=native`, `target-feature=+fma` |
-| AC-43 | ADR-0005 (layering/ports) and ADR-0006 (f32 determinism) recorded with `Status: Accepted` |
+| AC-43 | ADR-0005 (no serialization backend), ADR-0006 (f32 determinism), ADR-0007 (layering/ports) recorded with `Status: Accepted` |
 | AC-44 | `docs/progress.md`, `docs/lessons.md`, `README.md` updated |
 | AC-45 | Spec status set to `implemented` |
 
@@ -967,7 +967,7 @@ See "Test strategy" section above for the layer/what/where table and characteriz
 1. `apply_snapshot` replaces the whole dynamic state (players, bullets, tick, `next_bullet_id`). `World` exposes no `players_mut`.
 2. `headless::DeterministicRunner::new()` starts with no players; staging uses the additive `with_players`/`world_mut` helpers.
 3. Adapters expose additive hooks not present in the spec's adapter signatures (e.g., `ServerAdapter::world_mut`, `ClientAdapter::poll`).
-4. **AC-2 audit uses `-e normal` with `postcard` dev-dep.** **Owner decision: move round-trip tests to `headless`/`protocol`; remove `postcard` from `simulation` dev-deps.**
+4. **AC-2 audit uses `-e normal` with `postcard` dev-dep.** **Resolved by ADR-0005: move round-trip tests to `headless`/`protocol`; remove `postcard` from `simulation` dev-deps.**
 5. AC-30 is met by a formatted dump + digests, not raw bytes. The fixtures are **not re-recorded**; `recorded_from` is metadata only.
 6. `RenderFrame` gains `room: RoomCoords` (spec amendment B1). **Owner confirmed.**
 7. Bullet level fallback = lowest-id player's room; `client/src/app.rs` retained as shell. **Owner confirmed both.**

@@ -21,7 +21,8 @@ pub type BulletId = u16;
 
 /// Tunables the deterministic tick reads. Defaults reproduce today's named
 /// constants exactly; `TICK_HZ`/`TICK_DT` are deliberately *not* fields.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// Serde derives enable inclusion in headless canonical bytes/digest (ADR-0006).
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Config {
     pub gravity: f32,
     pub jump_force: f32,

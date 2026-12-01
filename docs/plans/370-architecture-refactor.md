@@ -3749,13 +3749,14 @@ Files: `Cargo.toml`, `game/` (delete), `simulation/src/config.rs`,
   - Rust concepts:
   - Watch out:
 
-#### Box 9.4 — ADR-0005 and ADR-0006
+#### Box 9.4 — ADR-0005, ADR-0006, ADR-0007
 
 - [ ] done
-- **Acceptance**: `docs/adr/0005-simulation-layering-and-ports.md` and
-  `docs/adr/0006-f32-determinism.md` exist with the spec's decision and
-  consequences text, `Status: Accepted`, and links to the spec and this plan;
-  `docs/adr/README.md` index updated.
+- **Acceptance**: `docs/adr/0005-simulation-no-serialization-backend.md`,
+  `docs/adr/0006-f32-determinism-contract.md`,
+  `docs/adr/0007-simulation-layering-and-ports.md` exist with the spec's
+  decision and consequences text, `Status: Accepted`, and links to the spec and
+  this plan; `docs/adr/README.md` index updated.
 - **Test**: docs review (AC-43)
 - **Explain**
   - What:
