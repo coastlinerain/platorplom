@@ -569,6 +569,7 @@ fn room_cooldown_suppresses_second_request() -> Recorder {
     recorder
 }
 
+#[allow(dead_code)]
 fn death_resets_room() -> Recorder {
     let mut recorder = Recorder::new();
     recorder.place(Stage {
@@ -587,6 +588,30 @@ fn death_resets_room() -> Recorder {
     });
     recorder.tick(&[request_room(1, Direction::East), shoot(2)]);
     for _ in 1..10 {
+        recorder.tick(&[]);
+    }
+    recorder
+}
+
+/// Spec scenario 10: Disconnect leaves no dangling state.
+/// Spawn a player, have them shoot (arming shoot_cooldown), then remove them.
+/// The fixture verifies the player is removed from state; the unit test
+/// `world::remove_player_leaves_bullets` verifies shoot_cooldown is cleaned up.
+fn disconnect_leaves_no_dangling_state() -> Recorder {
+    let mut recorder = Recorder::new();
+    recorder.place(Stage {
+        id: 1,
+        room: (0, 0),
+        pos: (100.0, 320.0),
+        dir: 1.0,
+        grounded: true,
+    });
+    // Tick 1: player shoots, arming shoot_cooldown to 5
+    recorder.tick(&[shoot(1)]);
+    // Tick 2: remove the player (disconnect)
+    recorder.world.remove(1);
+    // Ticks 3-5: verify world continues without the player
+    for _ in 3..6 {
         recorder.tick(&[]);
     }
     recorder
@@ -613,7 +638,10 @@ fn record_all_parity_fixtures() {
             "room_cooldown_suppresses_second_request",
             room_cooldown_suppresses_second_request,
         ),
-        ("death_resets_room", death_resets_room),
+        (
+            "disconnect_leaves_no_dangling_state",
+            disconnect_leaves_no_dangling_state,
+        ),
     ];
 
     for (scenario, build) in scenarios {

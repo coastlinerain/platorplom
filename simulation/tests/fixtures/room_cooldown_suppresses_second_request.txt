@@ -1,5 +1,5 @@
 scenario room_cooldown_suppresses_second_request
-recorded_from 0653c1e
+recorded_from 931a553
 # transition_tick 1: spec phase-4 ordering
 # transition_tick 7: spec phase-4 ordering
 stage 1 766.000000 320.000000 0.000000 0.000000 30.000000 38.000000 1.000000 1 0,0 0 0 0

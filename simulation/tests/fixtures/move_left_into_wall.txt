@@ -1,5 +1,5 @@
 scenario move_left_into_wall
-recorded_from 0653c1e
+recorded_from 931a553
 stage 0 100.000000 100.000000 0.000000 0.000000 30.000000 38.000000 1.000000 1 0,0 0 0 0
 next_bullet_id 0
 input 1 0 1 true false false false none

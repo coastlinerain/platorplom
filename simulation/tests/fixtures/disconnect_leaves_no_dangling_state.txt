@@ -1,0 +1,9 @@
+scenario disconnect_leaves_no_dangling_state
+recorded_from 931a553
+stage 1 100.000000 320.000000 0.000000 0.000000 30.000000 38.000000 1.000000 1 0,0 0 0 0
+next_bullet_id 0
+input 1 1 1 false false false true none
+state 1 p1 100.000000 320.333344 0.000000 0.333333 1.000000 0 0,0 1 4 0 |0:115.000000,339.333344:1.000000:1:1 | |
+state 2  | | |
+state 3  | | |
+state 4  | | |

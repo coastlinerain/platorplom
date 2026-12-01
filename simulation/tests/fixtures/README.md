@@ -30,7 +30,7 @@ spec's "Characterization fixtures" section:
 | `room_change_accepted.txt` | accepted; canonical entry, cooldown armed |
 | `room_change_rejected.txt` | rejected; unchanged state, cooldown armed |
 | `room_cooldown_suppresses_second_request.txt` | request inside the cooldown; no event |
-| `death_resets_room.txt` | room change + death in one tick; respawn to `(0,0)` |
+| `disconnect_leaves_no_dangling_state.txt` | disconnect removes player; no dangling `shoot_cooldown`/`bullets` |
 
 ## Format (version 1)
 
