@@ -297,7 +297,10 @@ fn reconcile_replay_advances_the_world_tick() {
     buffer.push(entry(1, true, false, false));
     buffer.push(entry(2, true, false, false));
 
-    let mut last_acked_seq = 0u16;
+    // The client starts with "no ack yet" = `u16::MAX`, matching the legacy
+    // client and the wrapping-aware `is_newer_seq` guard: an initial `0` would
+    // make an ack of `0` compare equal and be dropped as stale.
+    let mut last_acked_seq = u16::MAX;
     reconcile(
         &mut world,
         &mut buffer,

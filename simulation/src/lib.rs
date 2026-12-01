@@ -4,10 +4,10 @@
 //! Task 1 (Phase 1) created this crate alongside `game` by copying the pure
 //! modules and their inline `#[cfg(test)] mod tests` here. Task 2 adds the
 //! value types and the four adapter ports (`input`, `output`, `snapshot`,
-//! `render`, plus the port traits in `traits`). `game` and every consumer stay
-//! untouched until later phases. The Task 3 modules (`world`, `prediction`) are
-//! deliberately not declared yet: an empty module would be dead code and a
-//! false claim that `step` exists.
+//! `render`, plus the port traits in `traits`). Task 3 adds the deterministic
+//! core: `world` (the `World` state and the single `step` entry point) and
+//! `prediction` (the pure input ring buffer and `reconcile`). `game` and every
+//! consumer stay untouched until later phases.
 
 pub mod config;
 pub mod entities;
@@ -16,6 +16,7 @@ pub mod input;
 pub mod level;
 pub mod maps;
 pub mod output;
+pub mod prediction;
 pub mod rect;
 pub mod render;
 pub mod room_graph;
@@ -23,6 +24,7 @@ pub mod snapshot;
 pub mod state_machine;
 pub mod traits;
 pub mod types;
+pub mod world;
 
 pub use input::{InputFrame, InputIntent};
 pub use output::{BulletSpawn, InputAck, PlayerHit, RoomChange, SimulationOutput};
@@ -31,6 +33,7 @@ pub use snapshot::{BulletSnapshot, PlayerSnapshot, WorldSnapshot};
 pub use traits::{
     InboundPacket, InputSource, NetworkTransport, PeerId, Renderer, TimeSource, TransportError,
 };
+pub use world::{World, snapshot, step};
 
 /// Wrapping-aware sequence comparison. Returns `true` when `a` is newer than `b`
 /// by 1..32767 (inclusive), `false` otherwise (including equal and older).
