@@ -2,7 +2,7 @@
 
 Working memory for the project. **Update this at the end of every task.**
 
-> Last updated: 2026-12-01 (architecture refactor Task 5 / Phase 3c CODE-COMPLETE — the client's local player is a `simulation::World`, prediction/reconciliation runs through `simulation::prediction`, bullets are unified by `owner_id`, and the e2e harness uses the snapshot-based shim; `cargo test -p e2e` and every workspace test except the Box 5.3 file-deletion gate are green; next: orchestrator deletes `client/src/network/prediction.rs`, then Task 6 (`server-adapter`))
+> Last updated: 2026-12-02 (architecture refactor Task 6 Boxes 6.1–6.4 CODE-COMPLETE — `server-adapter` now has `StdTimeSource`, `LaminarTransport`, `InputAccumulator` and `ServerAdapter::tick_once` with the pinned packet order and bidirectional `Leave`; 18 server-adapter tests + full workspace green; next: Boxes 6.5–6.6 (`e2e` switch to boxed ports + `ServerWorld` shim removal))
 
 ## Current status
 
@@ -317,18 +317,42 @@ Phase 3c**; Tasks 6–9 remain. No wire or gameplay change.
 - [x] MAJOR-1 documented: `reconcile` replays full `step` → at latency client bullets advance 1+R ticks/tick (Box 7.4).
 - [x] MAJOR-2 documented: e2e room-change order diverges from server (deviation until Box 6.4).
 
+## Architecture refactor Task 6 — `server-adapter` core (`refactor/370-architecture-refactor`)
+
+Plan: `docs/plans/370-architecture-refactor.md` (Boxes 6.1–6.6). **Task 6 =
+Phase 4**; Boxes 6.1–6.4 are implemented here, Boxes 6.5–6.6 remain. The
+production server binary (the `ServerWorld` shim) is untouched; this commit is
+purely the new adapter crate.
+
+- [x] Box 6.1 — `server-adapter/src/clock.rs`: `StdTimeSource`
+      (`now_ms` = UNIX epoch millis with `unwrap_or(0)`, `tick_dt = TICK_DT`);
+      crate-root re-exports; `TransportError` reused from `simulation`
+- [x] Box 6.2 — `server-adapter/src/transport.rs`: `LaminarTransport` owns a
+      manually polled `laminar::Socket`, keeps a sorted `PeerId` vec plus
+      `SocketAddr`↔`PeerId` maps, encodes once per broadcast, forgets peers on
+      `Disconnect`/`Timeout`, and returns `Disconnected` for unknown sends
+- [x] Box 6.3 — `server-adapter/src/accumulator.rs`: `InputAccumulator`
+      (`BTreeMap` latches; held latest-wins, jump/shoot OR-latch, `max_seq` via
+      `is_newer_seq`, `consume` clears edges/room, `reset` on respawn/remove)
+- [x] Box 6.4 — `server-adapter/src/adapter.rs`: `ServerAdapter::tick_once`
+      (drain → vanished-peer diff → one frame per player → one `step` →
+      emit `PlayerDied` → requester-only `RoomChangeResponse` → `PlayerPos` →
+      `BulletSpawn`); bidirectional `Leave` via per-peer `send`; idempotent
+      `disconnect`; `run` owns pacing, `tick_once` never sleeps
+- [x] R4-M4 spec amendment recorded (`Leave` is C→S and S→C broadcast; client
+      drops the remote view/interp entry on `Leave` or remote `PlayerDied`)
+- [x] Gate green: 18 `server-adapter` tests, full workspace suite, fmt and
+      clippy `--all-targets --all-features --workspace --locked -D warnings`
+
 ## Next actions (top = do first)
 
-1. **Architecture refactor — Task 5 cleanup** (`docs/plans/370-architecture-refactor.md`):
-   delete `client/src/network/prediction.rs` (Box 5.3 handoff; the module is
-   already un-declared and unused). Then `cargo test --workspace --locked`
-   should be fully green (the only remaining red is
-   `local_world::prediction_module_is_deleted`).
-2. **Architecture refactor — Task 6** (`docs/plans/370-architecture-refactor.md`):
-   `server-adapter` (`ServerAdapter::tick_once`, `LaminarTransport`,
-   `InputAccumulator`, `StdTimeSource`) and the e2e harness switch to boxed
-   ports. Keep everything on Rust 1.85: no let chains, no
-   `cast_signed`/`cast_unsigned`.
+1. **Architecture refactor — Task 6 Boxes 6.5–6.6** (`docs/plans/370-architecture-refactor.md`):
+   switch `e2e` to `ServerAdapter::tick_once` through boxed ports
+   (`SharedLoopback`), then delete the `ServerWorld` shim and its tests. Keep
+   everything on Rust 1.85: no let chains, no `cast_signed`/`cast_unsigned`.
+2. **Architecture refactor — Task 7–9** (`docs/plans/370-architecture-refactor.md`):
+   `client-adapter` (`ClientAdapter`, `PacketIO` home, `SinglePeerTransport`),
+   `headless` + cross-arch CI, then cleanup/ADRs.
 2. **Merge spec 3 → dev** — `feat/350-authoritative-room-membership` is complete and
    green (247 passed / 3 ignored; fmt + clippy clean; grep clean). The owner
    validates, then opens/merges the PR. Do not merge from the agent.

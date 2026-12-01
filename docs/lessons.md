@@ -802,3 +802,23 @@ Running journal of Rust concepts encountered while building Rustvania.
 - **Where**: `client/src/camera.rs` (`pub trait LevelBounds`, `impl LevelBounds for game::level::Level`, `impl LevelBounds for simulation::level::Level`), `GameCamera::update<L: LevelBounds>`.
 - **What it is**: the camera only needs `pixel_width`/`pixel_height`, so a small local trait expresses that bound and one generic `update` accepts either the legacy `game` level or the new `simulation` level. The impls are legal under the orphan rule because `LevelBounds` is local, even though both `Level` types are foreign.
 - **Gotcha / insight**: inside `impl LevelBounds for Level`, `self.pixel_width()` resolves to the **inherent** method (inherent methods win over trait methods in method resolution), so the impl is not infinitely recursive — but spelling it out in a comment saves the next reader. The alternative (duplicating the camera maths per level type) is worse than a 6-line trait; the trait is deliberately *not* exported beyond the client crate.
+
+## refactor: 370 architecture refactor — Task 6 (2026-12-02)
+
+### Owning a socket and polling it from the port methods (2026-12-02)
+
+- **Where**: `server-adapter/src/transport.rs` (`LaminarTransport` owns `laminar::Socket`; `send`/`recv` call `Socket::manual_poll`).
+- **What it is**: a transport does not need a background `start_polling` thread: `manual_poll(Instant::now())` is non-blocking under laminar 0.5's default config, so the port methods can poll and then enqueue/send. This keeps the `crossbeam-channel` endpoint types out of the crate — the pinned manifest gains no dependency — and the adapter calls the transport once per tick anyway. `bind` captures `local_addr` once so `local_addr()` can return a plain `SocketAddr` instead of a `Result`.
+- **Gotcha / insight**: `peers(&self) -> &[PeerId]` and `send(&mut self, ..)` cannot be used together in a loop (`for peer in self.transport.peers() { self.transport.send(*peer, ..) }`), because the immutable borrow of the transport is live across the mutable call. The fix is to copy the ids first (`let peers = self.transport.peers().to_vec();`). `broadcast` encodes postcard **once** and clones only the byte buffer per peer; re-serializing per peer is the trap.
+
+### Held flags versus latched edges in one map (2026-12-02)
+
+- **Where**: `server-adapter/src/accumulator.rs` (`pending`, `seq`, `room` `BTreeMap`s).
+- **What it is**: movement keys are *state* (the newest packet wins: overwrite) but `jump`/`shoot` are *events* (a press between ticks must fire even if a later packet says `false`: OR-latch). `consume` builds one `InputFrame` from both, then clears only the edge flags and the one-shot room request; `move_left`/`move_right` survive. The accepted sequence moves with `is_newer_seq`, not `>`, so the `u16` wrap is handled.
+- **Gotcha / insight**: `consume(player_id, seq)` takes the sequence from the caller (the adapter passes `max_seq`) instead of reading it itself, which is why several test calls can consume the same seq twice without changing the ack. `reset` uses `remove` on all three maps so an unknown id never creates state; `Entry::or_default()` is reserved for `apply_input`/`consume`, which must create the latch.
+
+### A single drop path and per-tick guards for peer bookkeeping (2026-12-02)
+
+- **Where**: `server-adapter/src/adapter.rs` (`peer_players`, `room_requesters`, `removed`, `drop_peer`).
+- **What it is**: an inbound `Leave`, a socket that vanished from `peers()`, and the public `disconnect(peer)` all funnel through one `drop_peer` helper that removes the player, resets the latch, forgets the requester and sends exactly one `Leave` to the *remaining* peers. `BTreeMap`/`BTreeSet` keep the scan and the output order deterministic; the per-tick `removed` set makes the drain path and the disappearance diff collapse into one announcement. The allocator returns `Option<PlayerId>` and scans for a free id instead of assuming `u8` never wraps.
+- **Gotcha / insight**: the disappearance diff must run **after** the drain, because the drain already removed a peer that sent `Leave`; diffing against a pre-drain snapshot would announce it twice. `room_requesters` is intentionally *not* cleared for a request that `step` silently dropped (cooldown): no `RoomChangeResponse` event exists, and the next request overwrites the entry. `tick_once` never sleeps and never reads `Instant` for pacing — `run` does — so the test can call it 600 times in a tight loop and assert the world advanced by exactly 600.
