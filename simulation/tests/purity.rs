@@ -7,14 +7,17 @@
 //! Every path is derived from `CARGO_MANIFEST_DIR` (B6): Cargo runs tests with
 //! the crate directory as cwd, but this test must not depend on that.
 //!
-//! RED until Box 1.2 copies the modules in: `task1_sources_exist` fails first,
-//! and the denylist tests fail for every missing file they cannot read.
+//! RED until the module for the current task exists: `simulation_sources_exist`
+//! fails first on the first missing file, and the denylist tests fail for every
+//! missing file they cannot read. Task 2 appends `input`/`output`/`snapshot`/
+//! `render` to the audited tree (Boxes 2.2–2.6).
 
 use std::path::PathBuf;
 use std::process::Command;
 
-/// The Task 1 source tree, exactly as Box 1.1 pins it.
-const TASK1_SOURCES: &[&str] = &[
+/// The `simulation` source tree audited by the purity job. Task 1 lists the
+/// copied modules; Task 2 adds the value-type/port modules.
+const SIMULATION_SOURCES: &[&str] = &[
     "src/lib.rs",
     "src/config.rs",
     "src/types.rs",
@@ -29,11 +32,17 @@ const TASK1_SOURCES: &[&str] = &[
     "src/entities/player.rs",
     "src/entities/bullet.rs",
     "src/entities/nemesis.rs",
+    // Task 2 (Boxes 2.2–2.6).
+    "src/input.rs",
+    "src/output.rs",
+    "src/snapshot.rs",
+    "src/render.rs",
 ];
 
 /// Crates the `purity` job must reject in the *normal* dependency tree
-/// (Box 1.3 (a)). `postcard` is allowed as a dev-dependency only, which is why
-/// the `cargo tree` call below keeps the `-e normal` edge filter (M6).
+/// (Box 1.3 (a)). ADR-0005 keeps `postcard` out of `simulation` entirely; the
+/// `-e normal` edge filter (M6) is retained so a future dev-only test crate
+/// cannot smuggle a runtime dependency past the audit.
 const DENIED_CRATES: &[&str] = &[
     "macroquad",
     "laminar",
@@ -154,12 +163,12 @@ fn table_keys(manifest: &str, table: &str) -> Vec<String> {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn task1_sources_exist() {
-    for relative in TASK1_SOURCES {
+fn simulation_sources_exist() {
+    for relative in SIMULATION_SOURCES {
         let path = crate_root().join(relative);
         assert!(
             path.is_file(),
-            "Box 1.2 must create {} (looked at {})",
+            "the task must create {} (looked at {})",
             relative,
             path.display()
         );
@@ -230,7 +239,7 @@ fn cargo_tree_normal_edges_have_no_denied_crate() {
 
 #[test]
 fn sources_have_no_denied_apis() {
-    for relative in TASK1_SOURCES {
+    for relative in SIMULATION_SOURCES {
         let source = strip_comments(&read_crate_file(relative));
 
         for needle in DENIED_APIS {
@@ -247,7 +256,7 @@ fn sources_have_no_denied_apis() {
 /// `#[cfg(test)]` is production code.
 #[test]
 fn format_is_test_only() {
-    for relative in TASK1_SOURCES {
+    for relative in SIMULATION_SOURCES {
         let source = read_crate_file(relative);
         let production = source
             .split("#[cfg(test)]")

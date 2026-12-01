@@ -71,4 +71,31 @@ mod tests {
     fn room_change_cooldown_is_six_ticks() {
         assert_eq!(ROOM_CHANGE_COOLDOWN_TICKS, 6);
     }
+
+    /// Box 2.1 / AC-16: the fixed tick is exactly `1.0 / 60.0` as `f32`.
+    /// Comparing bits (not an epsilon) is what keeps `step` deterministic.
+    #[test]
+    fn tick_dt_bits() {
+        assert_eq!(TICK_DT.to_bits(), 0x3C88_8889);
+    }
+
+    /// Box 2.1 / AC-3: `Config::default()` must reproduce today's tunables
+    /// exactly. The named constants are the independent source of truth; the
+    /// two values without a legacy constant (shoot cooldown, 5) are pinned as
+    /// literals.
+    #[test]
+    fn defaults_match_legacy() {
+        let config = Config::default();
+
+        assert_eq!(config.gravity, GRAVEDAD);
+        assert_eq!(config.jump_force, SALTO_FUERZA);
+        assert_eq!(config.move_speed, VELOCIDAD);
+        assert_eq!(config.bullet_speed, BULLET_SPEED);
+        assert_eq!(config.shoot_cooldown_ticks, 5);
+        assert_eq!(
+            config.room_change_cooldown_ticks,
+            ROOM_CHANGE_COOLDOWN_TICKS
+        );
+        assert_eq!(config.door_lead_tolerance_px, DOOR_LEAD_TOLERANCE_PX);
+    }
 }

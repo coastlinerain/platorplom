@@ -10,10 +10,11 @@
 //!    are pinned by reading files through `CARGO_MANIFEST_DIR` (never cwd, per
 //!    the plan's "Fixture and artifact paths" rule).
 //!
-//! Task 1 deliberately has **no** `World`, `step`, `InputFrame` or `Config`:
-//! the plan creates those in Tasks 2 and 3. Importing them here would keep this
-//! target red for reasons the implementer must not fix in Task 1, so the tests
-//! stay on the copied `game` surface only.
+//! Task 1 deliberately had **no** `World`, `step`, `InputFrame` or `Config`.
+//! Task 2 adds the pure value types and ports (`input`, `output`, `snapshot`,
+//! `render`) but still no `World`/`step`/`prediction`, which arrive in Task 3.
+//! The module-tree check below tracks that boundary, so it moved from "Task 1
+//! only" to "Task 2 only" when the Task 2 RED tests landed.
 
 use std::path::{Path, PathBuf};
 
@@ -199,11 +200,12 @@ fn lib_forbids_unsafe_code() {
 }
 
 #[test]
-fn lib_declares_only_the_task1_module_tree() {
+fn lib_declares_only_the_task2_module_tree() {
     let lib = read("simulation/src/lib.rs");
     let code = strip_comments(&lib);
 
     for module in [
+        // Task 1 modules.
         "config",
         "types",
         "rect",
@@ -214,6 +216,11 @@ fn lib_declares_only_the_task1_module_tree() {
         "state_machine",
         "traits",
         "entities",
+        // Task 2 modules (Boxes 2.2–2.6).
+        "input",
+        "output",
+        "snapshot",
+        "render",
     ] {
         assert!(
             code.contains(&format!("pub mod {module};")),
@@ -221,15 +228,9 @@ fn lib_declares_only_the_task1_module_tree() {
         );
     }
 
-    // Task 2/3 modules are not declared in Box 1.1 (plan, Box 1.1 Acceptance).
-    for future in [
-        "input",
-        "output",
-        "snapshot",
-        "render",
-        "world",
-        "prediction",
-    ] {
+    // Task 3 modules are still not declared (plan, Box 1.1 Acceptance, kept
+    // honest through Task 2): an empty `mod world;` would be dead code.
+    for future in ["world", "prediction"] {
         assert!(
             !code.contains(&format!("pub mod {future};")),
             "simulation/src/lib.rs must not declare the later `{future}` module yet"
