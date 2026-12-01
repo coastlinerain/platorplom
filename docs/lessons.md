@@ -698,3 +698,29 @@ Running journal of Rust concepts encountered while building Rustvania.
 - **Where**: `simulation/tests/parity.rs`, `simulation/tests/purity.rs`.
 - **What it is**: both tests read files through `std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))` and never `std::env::current_dir()`, because Cargo runs each test binary with the **crate** directory as cwd and `cargo test -p X` may be invoked from anywhere. Tokens are matched after dropping whole `//` lines, so a doc comment may mention `game::` or `std::time` without failing the audit; the `format!` audit splits at the first `#[cfg(test)]` so production code is checked separately from tests.
 - **Gotcha / insight**: the denylist is substring-based, so a new identifier can trip it accidentally; comments are the escape hatch, not string literals. `env!("CARGO_MANIFEST_DIR")` is a compile-time constant baked into the test binary, so the path is correct even when the test binary runs from `target/debug/deps`. The same anchor is why the parity test can compare `game/` and `simulation/` from one crate.
+
+## refactor: 370 architecture refactor — Task 2 (2026-12-01)
+
+### Object safety and supertraits on port traits (2026-12-01)
+
+- **Where**: `simulation/src/traits.rs` (`NetworkTransport`, `Renderer`, `InputSource`, `TimeSource`), `simulation/tests/ports.rs::object_safe_ports_compile`.
+- **What it is**: `Box<dyn Trait>` requires an **object-safe** trait: no generic methods, no `Self`-returning methods, and a receiver (`&self`/`&mut self`). A supertrait such as `NetworkTransport: Send` is part of the object type, so `Box<dyn NetworkTransport>` itself implements `Send`; likewise `TimeSource: Send + Sync` makes a boxed clock shareable with the tick loop. `Renderer`/`InputSource` deliberately have **no** `Send` bound because macroquad's types are main-thread-only.
+- **Gotcha / insight**: adding a generic method (`fn send<T: Serialize>`) or changing a receiver to `self` silently breaks every `Box<dyn …>` in the adapters; the compile-only mock test is what catches it. `&[PeerId]` is object-safe (a borrow, not a generic), while a returned `impl Iterator` would not be.
+
+### Serde derives without a serialization backend (ADR-0005) (2026-12-01)
+
+- **Where**: `simulation/src/{input,snapshot}.rs`, `simulation/tests/types.rs::assert_serde`.
+- **What it is**: `#[derive(serde::Serialize, serde::Deserialize)]` generates generic impls; no concrete format is chosen until an adapter calls `postcard`/JSON. That is why `simulation` can depend on `serde` (a declare-only crate) and stay free of `postcard`: the round-trip bytes live in `headless`/`protocol`. `#[derive(serde::Serialize)]` (fully qualified) needs no `use serde;` in scope.
+- **Gotcha / insight**: without a backend a test cannot round-trip; the strongest local assertion is a bound check (`fn assert_serde<T: Serialize + DeserializeOwned>() {}`) plus full struct patterns without `..` to pin the field set. `DeserializeOwned` is the "no borrowed lifetimes" variant, so it rejects a type that would borrow from the input buffer. Field order is the serialized order, so it is part of the determinism/bytes contract.
+
+### `thiserror` for a shared adapter error type (2026-12-01)
+
+- **Where**: `simulation/src/traits.rs::TransportError`.
+- **What it is**: `#[derive(thiserror::Error)]` turns `#[error("…")]` attributes into a `Display` impl and a `std::error::Error` impl, so adapters get one `Result<_, TransportError>` with pinned messages. It is a proc-macro derive, not a runtime dependency.
+- **Gotcha / insight**: the Display strings are asserted by a test (`"peer is not connected"`, `"transport is closed"`, `"transport I/O error: {0}"`), so they are effectively API. A hand-written `Display` would also work but duplicating `#[from]`/source handling is why the derive exists.
+
+### Type aliases versus newtypes for IDs (2026-12-01)
+
+- **Where**: `simulation/src/config.rs` (`pub type PlayerId = u8; pub type BulletId = u16;`), `RoomCoords` in `room_graph.rs`.
+- **What it is**: an alias is **the same nominal type**, so a `PlayerId` is a `u8` everywhere: it can be compared, hashed and ordered with no conversion, and it serializes exactly like the integer. Ordering is what `BTreeMap<PlayerId, _>` relies on for deterministic iteration.
+- **Gotcha / insight**: an alias gives no type safety — a `u8` room coordinate and a `u8` player id are interchangeable to the compiler. Newtypes would add that safety but would touch every protocol field and adapter map, so the spec defers them. A related trap: a "cleanup" that makes `Config` a crate-root re-export contradicts the pinned import path (`simulation::config::Config`).

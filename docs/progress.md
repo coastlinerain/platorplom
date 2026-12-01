@@ -2,7 +2,7 @@
 
 Working memory for the project. **Update this at the end of every task.**
 
-> Last updated: 2026-12-01 (architecture refactor Task 1 / Phase 1 COMPLETE — `simulation` crate created alongside `game` with the pure modules + tests copied verbatim; 328 workspace tests green; next: Task 2 (ports and value types))
+> Last updated: 2026-12-01 (architecture refactor Task 2 / Phase 2 COMPLETE — `simulation` now has the four adapter ports + value types (`InputFrame`, `SimulationOutput`, `WorldSnapshot`, `RenderFrame`, `Config`); 345 workspace tests green; next: Task 3 (`World`/`step`/prediction + parity fixtures))
 
 ## Current status
 
@@ -185,15 +185,46 @@ purely additive crate.
       `cargo tree -p metroidvania-simulation --locked -e normal` =
       `protocol`, `glam`, `serde`, `thiserror`
 - [ ] Handoff: CI `purity` job run on the branch (orchestrator pushes)
-- [ ] Next: Task 2 — ports and value types (Boxes 2.1–2.6)
+
+## Architecture refactor Task 2 — ports and value types (`refactor/370-architecture-refactor`)
+
+Plan: `docs/plans/370-architecture-refactor.md` (Boxes 2.1–2.7; the task brief
+said 2.8 but the plan has seven). **Task 2 = Phase 2**; Tasks 3–9 remain.
+`game` and every consumer are still untouched (no consumer change).
+
+- [x] Box 2.1 — `config.rs`: `TICK_DT` (bits `0x3C88_8889`),
+      `PlayerId`/`BulletId` aliases, `Config` (7 tunables, `Default` matches
+      today); `Door::server_trigger(&Config)` + `RoomGraph::can_enter(..., &Config)`
+      read `door_lead_tolerance_px`; all in-crate test call sites updated
+- [x] Box 2.2 — `input.rs`: `InputIntent` / `InputFrame` (`from_intent`,
+      `to_player_input`, serde derives), crate-root re-exports
+- [x] Box 2.3 — `output.rs`: `SimulationOutput` + `InputAck`/`BulletSpawn`/
+      `PlayerHit`/`RoomChange`; no `player_positions`, no serde
+- [x] Box 2.4 — `snapshot.rs`: `WorldSnapshot`/`PlayerSnapshot`/`BulletSnapshot`
+      (serde, `BulletSnapshot` has no `room`); both module and root paths
+- [x] Box 2.5 — `render.rs`: `RenderFrame` (with `room`, B1)/`PlayerView`/
+      `BulletView`; spec "Rendering" amendment recorded
+- [x] Box 2.6 — `traits.rs`: `NetworkTransport: Send`, `Renderer`,
+      `InputSource`, `TimeSource: Send + Sync`, `PeerId`/`InboundPacket`/
+      `TransportError` (thiserror); all root re-exported
+- [x] Box 2.7 — gate green: 92 `simulation` tests, 345 workspace tests, fmt and
+      clippy (`--all-targets --all-features --workspace -D warnings`) clean;
+      purity green; no consumer changed
+- [x] Recorded deviation (test maintenance): `simulation/tests/parity.rs` gained
+      a `DIVERGED_SOURCES` list for `src/config.rs` because Box 2.1 adds inline
+      tests to `simulation` while `game/src/config.rs` must stay untouched.
+      Copied test names are still checked; only the assertion-count equality is
+      waived for that one file (and it must grow).
+- [ ] Handoff: CI `purity` job run on the branch (orchestrator pushes)
+- [ ] Next: Task 3 — `World`/`step`/prediction + characterization fixtures
 
 ## Next actions (top = do first)
 
-1. **Architecture refactor — Task 2** (`docs/plans/370-architecture-refactor.md`):
-   ports (`Renderer`, `InputSource`, `TimeSource`, `NetworkTransport`) and the
-   value types (`InputFrame`, `RenderFrame`, `WorldSnapshot`, `Config`) in
-   `simulation`. Task 1 is green but the branch is not pushed. Keep everything
-   on Rust 1.85: no let chains, no `cast_signed`/`cast_unsigned`.
+1. **Architecture refactor — Task 3** (`docs/plans/370-architecture-refactor.md`):
+   record the ten characterization fixtures from today's `ServerWorld` (Box 3.1),
+   then `World`/`step`/`prediction` with determinism/parity tests. Task 2 is
+   green but the branch is not pushed. Keep everything on Rust 1.85: no let
+   chains, no `cast_signed`/`cast_unsigned`.
 2. **Merge spec 3 → dev** — `feat/350-authoritative-room-membership` is complete and
    green (247 passed / 3 ignored; fmt + clippy clean; grep clean). The owner
    validates, then opens/merges the PR. Do not merge from the agent.

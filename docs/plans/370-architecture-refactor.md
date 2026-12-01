@@ -1,7 +1,7 @@
 # Architecture Refactor: Deterministic Simulation Core + Adapter Ports — Implementation Plan
 
 - Status: draft (revision 7 — seventh-review majors/minors resolved)
-  — **Tasks 0–1 (Phases 0–1) implemented 2026-12-01**, Tasks 2–9 open
+  — **Tasks 0–2 (Phases 0–2) implemented 2026-12-01**, Tasks 3–9 open
 - Spec: `docs/specs/370-architecture-refactor.md`
 - Date: 2026-12-01
 - Branch: `refactor/370-architecture-refactor` (already branched from `dev`; do not create a branch)
@@ -1812,12 +1812,14 @@ Files: `Cargo.toml` (workspace member), `simulation/Cargo.toml`,
 ### Task 2 — Ports and value types (Phase 2)
 
 Files: `simulation/src/{lib,input,output,snapshot,render,config,room_graph}.rs`,
-`simulation/tests/{ports,types}.rs`, `docs/specs/370-architecture-refactor.md`
-(the `RenderFrame.room` amendment). No consumer changes.
+`simulation/tests/{ports,types}.rs`, `simulation/tests/parity.rs` (the
+`config.rs` divergence carve-out, Box 2.7),
+`docs/specs/370-architecture-refactor.md` (the `RenderFrame.room` amendment).
+No consumer changes.
 
 #### Box 2.1 — IDs, constants, `Config`, and `&Config` in the room graph
 
-- [ ] done
+- [x] done
 - **Acceptance**: `PlayerId`/`BulletId`/`RoomCoords` aliases, `TICK_HZ`,
   `TICK_DT`, `TILE_SIZE`, `MAP_WIDTH`, `MAP_HEIGHT`, and `Config` with the 7
   tunables and a `Default` matching today's values exactly; `Door::server_trigger`
@@ -1827,14 +1829,35 @@ Files: `simulation/src/{lib,input,output,snapshot,render,config,room_graph}.rs`,
 - **Test**: inline `config::tick_dt_bits`, `config::defaults_match_legacy`,
   existing `room_graph` tests (AC-16, AC-3)
 - **Explain**
-  - What:
-  - Why:
-  - Rust concepts:
-  - Watch out:
+  - What: `config.rs` gained `TICK_DT` (`1.0 / 60.0`, bits `0x3C88_8889`), the
+    `PlayerId = u8` / `BulletId = u16` aliases and `Config` (7 tunables) with a
+    `Default` that reads the existing named constants (the shoot cooldown, which
+    had no constant, is pinned as `5`). `RoomCoords` stays in `room_graph.rs`.
+    `Door::server_trigger` and `RoomGraph::can_enter` now take `&Config` and read
+    `config.door_lead_tolerance_px`; all in-crate test call sites pass
+    `Config::default()` and their assertions are unchanged.
+  - Why: `step` must not read globals or the clock, so every tunable it needs is
+    injected through `Config`. The room graph is the first consumer: passing the
+    tolerance in instead of reading `crate::config::DOOR_LEAD_TOLERANCE_PX`
+    removes the last global read from its validation path and lets a test vary
+    the tolerance without touching a constant.
+  - Rust concepts: type aliases (`pub type`) are nominal transparency, not new
+    types — ordering and equality come from `u8`/`u16`; a `const fn`-eligible
+    float expression is evaluated at compile time; `Default` is a trait impl that
+    here has a canonical body using in-scope constants; a `&Config` parameter is a
+    shared borrow, so callers keep ownership and the graph cannot mutate tunables;
+    `#[derive(Copy)]` on `Config` makes the by-value pass in tests cheap.
+  - Watch out: `TICK_DT` must be spelled `1.0 / 60.0` (not `0.016_666_667`) and
+    its bits are the determinism anchor. `Config` is deliberately **not** a
+    crate-root re-export (later boxes import `simulation::config::Config`).
+    `simulation/src/config.rs` now has more inline tests than `game/src/config.rs`,
+    so `tests/parity.rs` lists it as a `DIVERGED_SOURCES` file: copied test
+    *names* must still be a superset and the strict per-file/total assertion
+    equality still guards every other mirrored module.
 
 #### Box 2.2 — `InputIntent` and `InputFrame`
 
-- [ ] done
+- [x] done
 - **Acceptance**: types exactly as specified (including `room: Option<Direction>`,
   no float/time field), `from_intent`, `to_player_input` (movement/jump/shoot
   only). `postcard` round-trip equality. Declare `pub mod input;` and re-export
@@ -1843,14 +1866,31 @@ Files: `simulation/src/{lib,input,output,snapshot,render,config,room_graph}.rs`,
 - **Test**: `ports::input_source_returns_input_intent`,
   `types::input_frame_postcard_round_trip` (AC-25, AC-28)
 - **Explain**
-  - What:
-  - Why:
-  - Rust concepts:
-  - Watch out:
+  - What: `input.rs` adds `InputIntent` (`Debug, Clone, Copy, Default, PartialEq,
+    Eq`) and `InputFrame` (same derives plus `serde::Serialize`/`Deserialize`)
+    with `from_intent` and `to_player_input`. Both are declared in `lib.rs` and
+    re-exported as `simulation::{InputFrame, InputIntent}`; `input::*` paths stay
+    legal too.
+  - Why: `step` needs an input value that is pure data: booleans plus an optional
+    door request and a sequence number, with no timestamp (a clock would destroy
+    determinism) and no float (bit-exact replay). `to_player_input` keeps the
+    movement physics and room changes separate — a door request is handled by
+    phase 4 of `step`, not by `Player::update`.
+  - Rust concepts: `#[derive(Default)]` gives the neutral "no input" frame;
+    `Eq` is legal because every field is an integer, `bool` or `Option<Direction>`
+    (no float); `Option<Direction>` is niche-optimised but still `Copy`;
+    `#[derive(serde::Serialize, serde::Deserialize)]` uses the fully qualified
+    derive path so no `use serde` import is needed; struct update / field moves in
+    `from_intent` copy the `Copy` fields.
+  - Watch out: **ADR-0005** keeps `postcard` (and every dev-dependency) out of
+    `simulation`, so the plan's "postcard round-trip" is enforced here as a
+    `Serialize + DeserializeOwned` bound assertion (`types.rs`) and the concrete
+    bytes round-trip lives in `headless/tests/` (Task 8). A future `InputFrame`
+    field must be serde-compatible and must not be a float.
 
 #### Box 2.3 — `SimulationOutput` and its events
 
-- [ ] done
+- [x] done
 - **Acceptance**: `SimulationOutput` has exactly `tick`, `acked_inputs`,
   `bullet_spawns`, `player_hits`, `respawns`, `room_changes` — no
   `player_positions`; event structs match the spec; `PartialEq` on all. Declare
@@ -1863,14 +1903,27 @@ Files: `simulation/src/{lib,input,output,snapshot,render,config,room_graph}.rs`,
   `step::*` test here would not compile against this task's API. Ordering
   assertions go green in Box 3.6. (AC-22 shape)
 - **Explain**
-  - What:
-  - Why:
-  - Rust concepts:
-  - Watch out:
+  - What: `output.rs` adds `SimulationOutput` (exactly the six fields, all
+    `Vec`s of events plus `tick`) and the four event structs `InputAck`,
+    `BulletSpawn`, `PlayerHit`, `RoomChange`. All are `Debug, Clone, PartialEq`;
+    the events are also `Copy`. Re-exported at the crate root.
+  - Why: this is the write side of `step`. The server adapter maps events to
+    packets; the client adapter applies them to its predicted world. Positions
+    are **not** events: they are read from `snapshot(&world)`, so the output stays
+    a small, ordered event list instead of a second copy of the state.
+  - Rust concepts: `Vec<T>` of `Copy` event structs lets `step` sort and append
+    cheaply; `PartialEq` (not `Eq`) because `BulletSpawn`/`RoomChange` contain
+    `f32`; `Copy` is not used on `SimulationOutput` because it owns three `Vec`s
+    (`Clone` is the deep copy); full struct patterns in the test make a missing
+    or extra field a compile error.
+  - Watch out: no `serde` derives — `SimulationOutput` crosses the `step` seam,
+    never the wire. No `player_positions` field, ever: that would duplicate
+    `WorldSnapshot` and let the two disagree. Ordering is a `step` guarantee
+    (Box 3.6); this box only pins the shape.
 
 #### Box 2.4 — `WorldSnapshot`, `PlayerSnapshot`, `BulletSnapshot`
 
-- [ ] done
+- [x] done
 - **Acceptance**: serde-derived structs with the exact fields and order;
   `Vec2` fields serialize with the `glam/serde` feature. `BulletSnapshot`
   carries no `room` (B8 derives the level instead). Declare `pub mod snapshot;`
@@ -1882,14 +1935,31 @@ Files: `simulation/src/{lib,input,output,snapshot,render,config,room_graph}.rs`,
 - **Test**: `types::world_snapshot_postcard_round_trip` (AC-28);
   `cargo build -p metroidvania-simulation` (module path exists)
 - **Explain**
-  - What:
-  - Why:
-  - Rust concepts:
-  - Watch out:
+  - What: `snapshot.rs` adds `WorldSnapshot` (`tick`, ascending `players`,
+    ascending `bullets`, `next_bullet_id`), `PlayerSnapshot` (id, pos, vel, w, h,
+    dir, grounded, room, last_input_seq, shoot_cooldown, room_change_cooldown)
+    and `BulletSnapshot` (id, pos, vel, owner_id). All derive `Debug, Clone,
+    PartialEq, serde::Serialize, serde::Deserialize`; both module and crate-root
+    paths are legal.
+  - Why: the snapshot is the canonical state transfer: determinism/replay use it
+    (headless encodes it to canonical bytes), the server builds `PlayerPos` from
+    it, and tests stage state with `apply_snapshot`. It must be serializable, so
+    every field is either a primitive or a serde-enabled `Vec2`.
+  - Rust concepts: `#[derive(serde::Serialize, serde::Deserialize)]` on a struct
+    with `glam::Vec2` fields relies on the `glam/serde` feature; the derive is
+    generic over the serializer, so no allocation strategy is baked in;
+    `PartialEq` (not `Eq`) because of the floats; `Vec<PlayerSnapshot>` gives
+    ordered, contiguous iteration for canonical bytes.
+  - Watch out: `BulletSnapshot` has no `room` — the level is derived from
+    `owner_id` at tick time (B8), and adding `room` would make client and server
+    disagree after a disconnect. The field order is the serde order, so it is
+    wire/bytes-relevant for the headless canonical encoding (Task 8). Again,
+    **ADR-0005**: the concrete round-trip lives in `headless`, so the bound is
+    asserted here (`assert_serde::<WorldSnapshot>()`, etc.).
 
 #### Box 2.5 — `RenderFrame`, `PlayerView`, `BulletView` (incl. `room`, B1)
 
-- [ ] done
+- [x] done
 - **Acceptance**: exact fields, including `pub room: RoomCoords` between `tick`
   and `local_player` as listed in "Public API"; a doc comment on `room` says it
   is the level the renderer must draw and points at the spec amendment;
@@ -1900,14 +1970,28 @@ Files: `simulation/src/{lib,input,output,snapshot,render,config,room_graph}.rs`,
   sentence plus the field), so plan and spec agree.
 - **Test**: `ports::renderer_cannot_reach_world`, `ports::render_frame_carries_room` (AC-26, B1)
 - **Explain**
-  - What:
-  - Why:
-  - Rust concepts:
-  - Watch out:
+  - What: `render.rs` adds `RenderFrame` (`tick`, `room`, `local_player`,
+    `remote_players`, `bullets`, `alpha`) and the `Copy` views `PlayerView` /
+    `BulletView`. The doc on `room` names the spec amendment. The spec's
+    "Rendering" section gained the matching sentence and bullet.
+  - Why: the renderer must draw walls but no longer owns the level matrix, so the
+    frame has to name the room (B1). Everything else in the frame is presentation
+    data only; keeping `room` out of `PlayerView` means the renderer never needs
+    per-player room state and the adapter filters `remote_players` to `room`.
+  - Rust concepts: `#[derive(Clone)]` on `RenderFrame` is required because the
+    adapter caches the frame (`Vec` fields cannot be `Copy`); `PlayerView` /
+    `BulletView` are `Copy` because they are a handful of floats and ids;
+    `Option<PlayerView>` models "not joined yet" without a sentinel player;
+    `PartialEq` supports frame-equality tests.
+  - Watch out: the `ports::renderer_cannot_reach_world` test greps `render.rs`
+    (comments stripped) for `World`, `Config`, `cooldown`, so those words must not
+    appear in production code even as identifiers. Field order is part of the
+    public shape; the pin is `tick, room, local_player, ...`. No cooldown/seq
+    fields — AC-26 depends on it.
 
 #### Box 2.6 — Ports, `PeerId`, `InboundPacket`, `TransportError`
 
-- [ ] done
+- [x] done
 - **Acceptance**: four traits exactly as specified (`NetworkTransport: Send`,
   `Renderer` unbounded, `InputSource` returns `InputIntent`,
   `TimeSource: Send + Sync`); all are object-safe; `thiserror` derives
@@ -1919,24 +2003,69 @@ Files: `simulation/src/{lib,input,output,snapshot,render,config,room_graph}.rs`,
 - **Test**: `ports::object_safe_ports_compile`,
   `ports::mock_transport_send_broadcast_peers` (AC-23, AC-24)
 - **Explain**
-  - What:
-  - Why:
-  - Rust concepts:
-  - Watch out:
+  - What: `traits.rs` adds `PeerId = u64`, `InboundPacket`, `TransportError`
+    (thiserror) and the four ports: `NetworkTransport: Send` (peer-aware send /
+    recv / peers / broadcast), `Renderer` (draw a `&RenderFrame`), `InputSource`
+    (sample an `InputIntent`) and `TimeSource: Send + Sync` (now_ms, tick_dt).
+    All are re-exported at the crate root; `Colisionable`/`detect_collision`
+    stay in the module.
+  - Why: the ports are the seam between the pure core and each adapter. The
+    server needs peer routing (`send(peer)`) for `JoinResponse`/`RoomChangeResponse`
+    and `broadcast` for state; the client is a single-peer transport, not a
+    different trait. `Renderer`/`InputSource` are deliberately not `Send` because
+    macroquad's window/handle types are not `Send`; only the transport and clock
+    cross thread boundaries.
+  - Rust concepts: supertraits (`NetworkTransport: Send`, `TimeSource: Send +
+    Sync`) propagate to `Box<dyn Trait>` via auto-trait bounds; object safety
+    requires no generic methods and a receiver (`&mut self`), which all four
+    have; `thiserror::Error` derives `Display` + `std::error::Error` from the
+    `#[error("...")]` attributes; `Result<(), TransportError>` gives the adapters
+    one shared failure type; `&[PeerId]` returns a borrowed slice (no allocation
+    per tick).
+  - Watch out: `broadcast` has no default body on purpose — a default
+    `send`-loop would allocate `PeerId`s per tick in the real transports. The
+    `render.rs` source check forbids `World`/`Config`/`cooldown`, and the transport
+    mock records `Debug` because `GamePacket` does not derive `Clone` until Box
+    7.4. `TransportError`'s three Display strings are pinned by a test.
 
 #### Box 2.7 — Task 2 gate
 
-- [ ] done
+- [x] done
 - **Acceptance**: `cargo test -p metroidvania-simulation`,
   `cargo test --workspace`, `cargo fmt --check --all`,
   `cargo clippy --all-targets --workspace -- -D warnings`; purity job green;
   no consumer changed.
 - **Test**: workspace gate
+- **Result.** `cargo test -p metroidvania-simulation --locked`: **92 passed, 0
+  failed** (53 lib unit tests, 10 `compile_test`, 5 `parity`, 8 `ports`, 5
+  `purity`, 6 `state_machine`, 5 `types`). `cargo test --workspace --locked`:
+  **345 passed, 0 failed** (up from 328 at Task 1; all 17 new tests are the Task 2
+  surface). `cargo fmt --check --all` clean;
+  `cargo clippy --all-targets --all-features --workspace --locked -- -D
+  warnings` clean; `purity.rs` (manifest allowlist, normal-edge denylist, denied
+  APIs, `format!` test-only) green. No `game`, `server`, `client`, `protocol` or
+  `e2e` file changed.
 - **Explain**
-  - What:
-  - Why:
-  - Rust concepts:
-  - Watch out:
+  - What: no new production beyond Boxes 2.1–2.6; this box records the gate and
+    the one test-maintenance edit: `simulation/tests/parity.rs` now knows about a
+    `DIVERGED_SOURCES` list containing `src/config.rs` (Task 2's inline `TICK_DT`/
+    `Config` tests are a superset of the `game` copy), still requiring the copied
+    test names to be present and the assertion count to grow.
+  - Why: hard rule 3 — never leave a task boundary red. Task 1's mirror check
+    would otherwise fail on a legitimate Task 2 addition (`config.rs` gained 8
+    assertions that `game/src/config.rs` must not gain, because `game` is
+    untouched at this boundary).
+  - Rust concepts: `cargo test --workspace` runs every member as one surface;
+    `--locked` pins the committed `Cargo.lock` (Task 2 adds no dependency);
+    `--all-targets` includes integration tests, which are separate crates and
+    catch a missing crate-root re-export that a lib-only build would miss;
+    `-D warnings` promotes clippy suggestions (e.g. a redundant `&Config` borrow)
+    to errors.
+  - Watch out: the parity carve-out is narrow by design — only `config.rs`, only
+    for a strictly larger assertion count, names still checked. Any second
+    diverged file is a regression. `TICK_DT`'s bit pattern and the
+    `TransportError` strings are pinned strings; accidentally editing either turns
+    this gate red.
 
 ### Task 3 — `World`, `step`, prediction, characterization (Phase 3a)
 
