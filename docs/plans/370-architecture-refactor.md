@@ -2926,9 +2926,10 @@ Files: `Cargo.toml` (member),
     `SocketAddr`, a sorted `Vec<PeerId>` and two `HashMap`s
     (`SocketAddr`↔`PeerId`). `bind`/`local_addr` wrap the socket;
     `send`/`broadcast` postcard-encode once, enqueue one laminar packet per
-    target, then `manual_poll`; `recv` polls and drains every queued
-    `SocketEvent`, allocating a `PeerId` on first contact and forgetting peers on
-    `Disconnect`/`Timeout`. An unknown `send` peer is
+    target, then `manual_poll`; `recv` polls `SocketEvent`s and returns the first decoded
+    packet, allocating a `PeerId` on first contact and forgetting peers on
+    `Disconnect`/`Timeout`. Subsequent events are drained on later calls; the
+    adapter loops `recv` until `None`. An unknown `send` peer is
     `TransportError::Disconnected`.
   - Why: this is the real-UDP implementation of the `NetworkTransport` port.
     Polling manually from `send`/`recv` keeps the socket in this struct instead

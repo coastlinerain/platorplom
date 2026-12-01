@@ -702,7 +702,7 @@ impl NetworkTransport for LaminarTransport { /* ... */ }
 pub struct InputAccumulator { /* latest-wins held, OR edges, max seq */ }
 ```
 
-`InputAccumulator` owns what `ServerWorld::apply_input`/`pending` does today: held flags overwrite, `jump`/`shoot` OR-latch until consumed, `max_seq` via `is_newer_seq`, and reset on respawn/remove. `tick_once` drains packets, builds one `InputFrame` per player, calls `step`, maps `SimulationOutput` to packets, broadcasts, and sleeps/accumulates to the next tick.
+`InputAccumulator` owns what `ServerWorld::apply_input`/`pending` does today: held flags overwrite, `jump`/`shoot` OR-latch until consumed, `max_seq` via `is_newer_seq`, and reset on respawn/remove. `tick_once` drains packets, builds one `InputFrame` per player, calls `step`, maps `SimulationOutput` to packets, and emits them; `run` owns the accumulator loop and pacing (sleep/busy-wait).
 
 `metroidvania-client-adapter` (lib `client_adapter`):
 

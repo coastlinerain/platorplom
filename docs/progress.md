@@ -353,13 +353,13 @@ purely the new adapter crate.
 2. **Architecture refactor — Task 7–9** (`docs/plans/370-architecture-refactor.md`):
    `client-adapter` (`ClientAdapter`, `PacketIO` home, `SinglePeerTransport`),
    `headless` + cross-arch CI, then cleanup/ADRs.
-2. **Merge spec 3 → dev** — `feat/350-authoritative-room-membership` is complete and
+3. **Merge spec 3 → dev** — `feat/350-authoritative-room-membership` is complete and
    green (247 passed / 3 ignored; fmt + clippy clean; grep clean). The owner
    validates, then opens/merges the PR. Do not merge from the agent.
-2. **Spec 4 — `fix/reconciliation-replay-dt`** (next roadmap item) — replay dt
+4. **Spec 4 — `fix/reconciliation-replay-dt`** (next roadmap item) — replay dt
    should be `TICK_HZ`, not `CLIENT_HZ`; fold in `CLIENT_HZ` → `RENDER_HZ` as a
    separate commit. Then roadmap spec 5 (`refactor/single-interpolation-path`).
-3. **Spec 3 QA follow-ups (deferred, record for owner)**:
+5. **Spec 3 QA follow-ups (deferred, record for owner)**:
    - **M2 (latency):** 8 px lead tolerance ≈ 40 ms RTT; internet play stalls at
      doorways. Future fix: server request grace window + harness one-way-delay
      knob (recorded in spec/ADR). Loopback/LAN-only until then.
