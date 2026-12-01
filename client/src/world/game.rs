@@ -241,18 +241,21 @@ impl World {
             let target_tick = server_tick_estimate.saturating_sub(INTERPOLATION_DELAY_TICKS as u64);
 
             for (id, nemesis) in &self.other_players {
-                if nemesis.coords == self.current_coords
-                    && let Some(interp) = self.other_interp.get(id)
-                    && let Some((ix, iy, idir)) = interp.interpolate_at_tick(
-                        nemesis,
-                        target_tick,
-                        interp.last_known_server_tick,
-                        interp.last_known_arrival,
-                    )
-                {
-                    crate::render::draw_nemesis_at(nemesis, ix, iy, idir);
-                } else if nemesis.coords == self.current_coords {
-                    nemesis.draw();
+                if nemesis.coords == self.current_coords {
+                    let interpolated = self.other_interp.get(id).and_then(|interp| {
+                        interp.interpolate_at_tick(
+                            nemesis,
+                            target_tick,
+                            interp.last_known_server_tick,
+                            interp.last_known_arrival,
+                        )
+                    });
+                    match interpolated {
+                        Some((ix, iy, idir)) => {
+                            crate::render::draw_nemesis_at(nemesis, ix, iy, idir);
+                        }
+                        None => nemesis.draw(),
+                    }
                 }
             }
         } else {

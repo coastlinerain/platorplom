@@ -288,10 +288,10 @@ impl App {
     /// `Quit`/`QuitToMenu` from `Playing`/`Paused`: send one `Leave { id }` (iff
     /// an id is assigned), then drop the `World` (and its socket).
     fn send_leave_and_drop(&mut self) {
-        if let Some(world) = &mut self.world
-            && let Some(id) = self.id
-        {
-            world.network.send(GamePacket::Leave { id });
+        if let Some(id) = self.id {
+            if let Some(world) = &mut self.world {
+                world.network.send(GamePacket::Leave { id });
+            }
         }
         self.world = None;
         self.io = None;

@@ -32,11 +32,10 @@ fn packet_log_playerinput_rate() {
 
     let mut timestamps: Vec<u64> = Vec::new();
     for line in stdout.lines() {
-        if line.contains("\"dir\":\"sent\"")
-            && line.contains("\"type\":\"PlayerInput\"")
-            && let Some(ts) = extract_ts_ms(line)
-        {
-            timestamps.push(ts);
+        if line.contains("\"dir\":\"sent\"") && line.contains("\"type\":\"PlayerInput\"") {
+            if let Some(ts) = extract_ts_ms(line) {
+                timestamps.push(ts);
+            }
         }
     }
 

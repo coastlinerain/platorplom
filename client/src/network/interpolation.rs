@@ -76,12 +76,11 @@ impl RemoteInterp {
         let mut snapshot_times = Vec::new();
 
         for i in 0..nemesis.interp_len as usize {
-            if let Some(snap) = nemesis.interp_snapshots[i]
-                && let Some(ts) = self.timestamps[i]
-            {
-                snapshots.push(snap);
-                snapshot_times.push(ts);
-            }
+            let (Some(snap), Some(ts)) = (nemesis.interp_snapshots[i], self.timestamps[i]) else {
+                continue;
+            };
+            snapshots.push(snap);
+            snapshot_times.push(ts);
         }
 
         let count = snapshots.len();
@@ -112,13 +111,14 @@ impl RemoteInterp {
         };
 
         // Stale guard: if newest snapshot > 200ms old relative to target_arrival, snap to newest
-        if let Some(newest_ts) = snapshot_times.last()
-            && target_arrival
+        if let Some(newest_ts) = snapshot_times.last() {
+            if target_arrival
                 .checked_duration_since(*newest_ts)
                 .is_some_and(|d| d.as_millis() > 200)
-        {
-            let (x, y, dir) = snapshots[count - 1];
-            return Some((x, y, dir));
+            {
+                let (x, y, dir) = snapshots[count - 1];
+                return Some((x, y, dir));
+            }
         }
 
         // Find two snapshots whose arrival times bracket target_arrival
@@ -187,12 +187,13 @@ impl RemoteInterp {
 
                 // Stale guard: if the newer snapshot's timestamp is > 200 ms in
                 // the past, snap to the newest position.
-                if let Some(newer_ts) = self.timestamps[1]
-                    && now
+                if let Some(newer_ts) = self.timestamps[1] {
+                    if now
                         .checked_duration_since(newer_ts)
                         .is_some_and(|d| d.as_millis() > 200)
-                {
-                    return Some((nx, ny, ndir));
+                    {
+                        return Some((nx, ny, ndir));
+                    }
                 }
 
                 // Compute lerp factor t = elapsed / interval, clamped to [0, 1].
