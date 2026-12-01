@@ -1,5 +1,4 @@
-use game::room_graph::Direction;
-use protocol::GamePacket;
+use protocol::{Direction, GamePacket};
 use std::process::Command;
 
 fn round_trip(pkt: GamePacket) {
@@ -233,11 +232,15 @@ fn round_trip_room_change_response() {
     });
 }
 
-/// P5 — `protocol` now depends on `game` (for the shared `Direction`) but still
-/// does not depend on `glam` directly. `--depth 1` is load-bearing: `glam` is
-/// transitive through `game`, so a full-tree check would always see it.
+/// AC-4 — `protocol` no longer owns a dependency edge to `game` (the shared
+/// `Direction` now lives here), and it still does not depend on `glam`.
+/// `--depth 1` is load-bearing: `glam` may be transitive, so a full-tree check
+/// would always see it.
+///
+/// This replaces `protocol_depends_on_game_not_glam`, which asserted the exact
+/// opposite before the move.
 #[test]
-fn protocol_depends_on_game_not_glam() {
+fn protocol_has_no_game_dependency() {
     let output = Command::new("cargo")
         .args([
             "tree", "-p", "protocol", "--depth", "1", "--edges", "normal",
@@ -254,11 +257,11 @@ fn protocol_depends_on_game_not_glam() {
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
-        stdout.contains("game v0.1.0"),
-        "protocol crate should depend on 'game' v0.1.0, tree:\n{stdout}"
+        !stdout.contains("game v"),
+        "protocol crate must not depend on 'game' anymore, tree:\n{stdout}"
     );
     assert!(
         !stdout.lines().any(|line| line.contains("glam v")),
-        "protocol crate should not have a direct 'glam' dependency, tree:\n{stdout}"
+        "protocol crate must not have a direct 'glam' dependency, tree:\n{stdout}"
     );
 }
