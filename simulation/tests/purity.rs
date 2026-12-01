@@ -10,13 +10,16 @@
 //! RED until the module for the current task exists: `simulation_sources_exist`
 //! fails first on the first missing file, and the denylist tests fail for every
 //! missing file they cannot read. Task 2 appends `input`/`output`/`snapshot`/
-//! `render` to the audited tree (Boxes 2.2–2.6).
+//! `render` to the audited tree (Boxes 2.2–2.6) and Task 3 appends `world`/
+//! `prediction` (Boxes 3.3/3.6/3.7), so the `BTreeMap`-only rule (AC-7) covers
+//! the deterministic core too.
 
 use std::path::PathBuf;
 use std::process::Command;
 
 /// The `simulation` source tree audited by the purity job. Task 1 lists the
-/// copied modules; Task 2 adds the value-type/port modules.
+/// copied modules; Task 2 adds the value-type/port modules; Task 3 adds the
+/// deterministic core (`world`) and the pure prediction module.
 const SIMULATION_SOURCES: &[&str] = &[
     "src/lib.rs",
     "src/config.rs",
@@ -37,6 +40,9 @@ const SIMULATION_SOURCES: &[&str] = &[
     "src/output.rs",
     "src/snapshot.rs",
     "src/render.rs",
+    // Task 3 (Boxes 3.3, 3.6, 3.7).
+    "src/world.rs",
+    "src/prediction.rs",
 ];
 
 /// Crates the `purity` job must reject in the *normal* dependency tree

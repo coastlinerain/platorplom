@@ -9,9 +9,9 @@
 // `pressed_*` fields), so these tests run headless.
 
 use e2e::harness::TestHarness;
-use game::config::{MAX_ACCUMULATED_FRAMES, TICK_HZ};
-use game::fixed_timestep::FixedTimestep;
 use metroidvania_rust::network::world::handle_packet;
+use simulation::config::{MAX_ACCUMULATED_FRAMES, TICK_HZ};
+use simulation::fixed_timestep::FixedTimestep;
 
 const TICK_DT: f32 = 1.0 / TICK_HZ as f32;
 

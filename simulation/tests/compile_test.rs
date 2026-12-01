@@ -11,10 +11,9 @@
 //!    the plan's "Fixture and artifact paths" rule).
 //!
 //! Task 1 deliberately had **no** `World`, `step`, `InputFrame` or `Config`.
-//! Task 2 adds the pure value types and ports (`input`, `output`, `snapshot`,
-//! `render`) but still no `World`/`step`/`prediction`, which arrive in Task 3.
-//! The module-tree check below tracks that boundary, so it moved from "Task 1
-//! only" to "Task 2 only" when the Task 2 RED tests landed.
+//! Task 2 added the pure value types and ports (`input`, `output`, `snapshot`,
+//! `render`); Task 3 adds `World`/`step` (`world`) and the pure prediction
+//! module (`prediction`). The module-tree check below tracks that boundary.
 
 use std::path::{Path, PathBuf};
 
@@ -86,6 +85,9 @@ fn direction_is_a_reexport_of_the_protocol_type() {
 }
 
 /// Every copied entity constructor is reachable through its module path.
+///
+/// Box 3.2 changes both signatures: `Bullet::new` gains the global `BulletId`
+/// and the per-config `speed`, and `Player` loses its `bullets` field.
 #[test]
 fn copied_entities_expose_their_constructors() {
     let player = Player::new(0);
@@ -94,7 +96,8 @@ fn copied_entities_expose_their_constructors() {
 
     let _input = PlayerInput::default();
 
-    let bullet = Bullet::new(glam::Vec2::new(0.0, 0.0), 1.0, 0);
+    let bullet = Bullet::new(0, glam::Vec2::new(0.0, 0.0), 1.0, 0, 400.0);
+    assert_eq!(bullet.id, 0);
     assert_eq!(bullet.owner_id, 0);
     assert!(bullet.active);
 
@@ -147,7 +150,7 @@ fn copied_constants_timestep_and_collision_helpers_are_reachable() {
     let player = Player::new(0);
     assert_eq!(rect_of(&player), Rect::new(100.0, 100.0, 30.0, 38.0));
 
-    let bullet = Bullet::new(player.pos, 1.0, 0);
+    let bullet = Bullet::new(1, player.pos, 1.0, 0, 400.0);
     assert!(detect_collision(&bullet, &player));
 }
 
@@ -200,7 +203,7 @@ fn lib_forbids_unsafe_code() {
 }
 
 #[test]
-fn lib_declares_only_the_task2_module_tree() {
+fn lib_declares_the_task3_module_tree() {
     let lib = read("simulation/src/lib.rs");
     let code = strip_comments(&lib);
 
@@ -221,21 +224,46 @@ fn lib_declares_only_the_task2_module_tree() {
         "output",
         "snapshot",
         "render",
+        // Task 3 modules (Boxes 3.3, 3.7).
+        "world",
+        "prediction",
     ] {
         assert!(
             code.contains(&format!("pub mod {module};")),
             "simulation/src/lib.rs must declare `pub mod {module};`, got:\n{code}"
         );
     }
+}
 
-    // Task 3 modules are still not declared (plan, Box 1.1 Acceptance, kept
-    // honest through Task 2): an empty `mod world;` would be dead code.
-    for future in ["world", "prediction"] {
+/// Box 3.3/3.4: the adapters spell `simulation::World`, `simulation::step` and
+/// `simulation::snapshot(world)`, so those three are crate-root re-exports, not
+/// only module items.
+#[test]
+fn lib_reexports_world_step_and_snapshot() {
+    let code = strip_comments(&read("simulation/src/lib.rs"));
+
+    assert!(
+        code.contains("pub use world::{") && code.contains("World"),
+        "simulation/src/lib.rs must re-export `World` from `world`, got:\n{code}"
+    );
+    for item in ["step", "snapshot"] {
         assert!(
-            !code.contains(&format!("pub mod {future};")),
-            "simulation/src/lib.rs must not declare the later `{future}` module yet"
+            code.contains(item),
+            "simulation/src/lib.rs must re-export `world::{item}`"
         );
     }
+}
+
+/// Box 3.7: both `simulation::prediction::reconcile` and the re-exported
+/// `prediction` module are legal paths.
+#[test]
+fn lib_reexports_prediction() {
+    let code = strip_comments(&read("simulation/src/lib.rs"));
+
+    assert!(
+        code.contains("pub mod prediction;"),
+        "simulation/src/lib.rs must declare `pub mod prediction;`, got:\n{code}"
+    );
 }
 
 #[test]
@@ -248,4 +276,70 @@ fn entities_module_declares_player_bullet_and_nemesis() {
             "simulation/src/entities/mod.rs must declare `pub mod {module};`, got:\n{code}"
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// Task 3 compile-time API (Boxes 3.3/3.4/3.7). RED until `world`/`prediction`
+// exist; the function-pointer bindings are the strongest possible signature pin
+// (a changed parameter or return type stops compiling).
+// ---------------------------------------------------------------------------
+
+#[test]
+fn world_public_signatures_match_the_spec() {
+    use glam::Vec2;
+    use simulation::World;
+    use simulation::config::{Config, PlayerId};
+    use simulation::input::InputFrame;
+    use simulation::output::{BulletSpawn, SimulationOutput};
+    use simulation::room_graph::RoomCoords;
+    use simulation::snapshot::WorldSnapshot;
+
+    let _: fn(Config) -> World = World::new;
+    let _: fn(Map, Config) -> World = World::with_map;
+
+    let _: fn(&mut World, PlayerId) -> bool = World::spawn_player;
+    let _: fn(&mut World, PlayerId) -> bool = World::remove_player;
+    let _: fn(&mut World, PlayerId) -> bool = World::respawn_player;
+    let _: fn(&mut World, &BulletSpawn) = World::spawn_bullet;
+    let _: fn(&mut World) = World::clear_bullets;
+    let _: fn(&mut World, PlayerId, RoomCoords, Vec2) = World::teleport_player;
+
+    let _: fn(&World) -> WorldSnapshot = World::snapshot;
+    let _: fn(&mut World, &WorldSnapshot) = World::apply_snapshot;
+    let _: fn(&WorldSnapshot, Config) -> World = World::from_snapshot;
+
+    let _: fn(&World) -> u64 = World::tick;
+    let _: fn(&World) -> &Config = World::config;
+
+    let _: fn(&mut World, &[InputFrame]) -> SimulationOutput = simulation::step;
+    let _: fn(&World) -> WorldSnapshot = simulation::snapshot;
+}
+
+#[test]
+fn prediction_public_signatures_match_the_spec() {
+    use glam::Vec2;
+    use simulation::World;
+    use simulation::prediction::{InputEntry, InputRingBuffer, PlayerCorrection, reconcile};
+
+    let _: fn() -> InputRingBuffer = InputRingBuffer::new;
+    let _: fn(&mut InputRingBuffer, InputEntry) = InputRingBuffer::push;
+    let _: fn(&mut InputRingBuffer, u16) = InputRingBuffer::drain_acknowledged;
+    let _: fn(&InputRingBuffer) -> bool = InputRingBuffer::is_empty;
+    let _: fn(&InputRingBuffer) -> usize = InputRingBuffer::len;
+
+    let _entry = InputEntry {
+        seq: 0,
+        move_left: false,
+        move_right: false,
+        jump: false,
+    };
+    let _correction = PlayerCorrection {
+        player_id: 0,
+        room: (0, 0),
+        pos: Vec2::ZERO,
+        dir: 1.0,
+        last_acked_seq: 0,
+    };
+
+    let _: fn(&mut World, &mut InputRingBuffer, &mut u16, &PlayerCorrection) -> u16 = reconcile;
 }

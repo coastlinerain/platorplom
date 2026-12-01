@@ -12,10 +12,10 @@
 // file is expected to be RED (compile error) until then.
 
 use e2e::harness::{ClientHandle, TestHarness};
-use game::config::ROOM_CHANGE_COOLDOWN_TICKS;
-use game::room_graph::Direction;
 use metroidvania_server::PlayerHitInfo;
 use protocol::GamePacket;
+use simulation::config::Config;
+use simulation::room_graph::Direction;
 
 /// Stage both the server and the client for `p` at `pos` in `room`.
 fn place(h: &mut TestHarness, p: ClientHandle, room: (u8, u8), pos: (f32, f32)) {
@@ -105,6 +105,7 @@ fn e2e_non_door_teleport_is_rejected() {
     place(&mut h, p0, (0, 0), (300.0, 200.0));
 
     let id = h.client(p0).player_id;
+    let config = Config::default();
     for (i, direction) in [Direction::North, Direction::West, Direction::East]
         .into_iter()
         .enumerate()
@@ -112,7 +113,7 @@ fn e2e_non_door_teleport_is_rejected() {
         // A rejection now arms the cooldown (one response per window), so the
         // next direct request must wait it out or it would be dropped.
         if i > 0 {
-            h.tick_n(u32::from(ROOM_CHANGE_COOLDOWN_TICKS));
+            h.tick_n(u32::from(config.room_change_cooldown_ticks));
         }
         h.client_mut(p0)
             .world

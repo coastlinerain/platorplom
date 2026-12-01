@@ -9,7 +9,12 @@
 //! compile — the intended RED state for plan Box 3.
 
 use e2e::{LoopbackTransport, VirtualClock};
-use game::config::{CONNECT_TIMEOUT_MS, DISCONNECT_TIMEOUT_MS};
+use simulation::config::{CONNECT_TIMEOUT_MS, DISCONNECT_TIMEOUT_MS};
+// NOTE (tester, Box 3.8): `game::state_machine::{AppEvent, AppState}` stays here
+// through Task 3. `App::state()`/`App::handle` (client) are still typed with
+// `game::state_machine`, so importing the `simulation` enum is a type mismatch,
+// not an import move — it is a `game`-typed API boundary and per plan rule 4 the
+// swap waits for the task that changes that boundary (Box 7.6).
 use game::state_machine::{AppEvent, AppState};
 use metroidvania_rust::app::{App, TransportFactory};
 use protocol::GamePacket;

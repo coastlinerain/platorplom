@@ -1,4 +1,3 @@
-use game::config::TICK_HZ;
 use game::entities::player::PlayerInput;
 use game::maps::Map;
 use metroidvania_rust::network::prediction;
@@ -7,6 +6,7 @@ use metroidvania_rust::world::game::World;
 use metroidvania_rust::world::lib::request_room_change;
 use metroidvania_server::{PlayerHitInfo, ServerWorld};
 use protocol::GamePacket;
+use simulation::config::TICK_HZ;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 

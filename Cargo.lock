@@ -121,6 +121,7 @@ dependencies = [
  "glam",
  "metroidvania-rust",
  "metroidvania-server",
+ "metroidvania-simulation",
  "postcard",
  "protocol",
  "serde_json",
