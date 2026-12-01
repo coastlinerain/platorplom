@@ -388,7 +388,9 @@ use simulation::output::SimulationOutput;
 use simulation::snapshot::{PlayerSnapshot, WorldSnapshot};
 use simulation::world::{snapshot as world_snapshot, step as step_world};
 
-/// The ten scenarios of the spec's "Characterization fixtures" section.
+/// The eleven scenarios: the spec's ten "Characterization fixtures" plus
+/// `death_resets_room` (room change + death ordering, recorded as a valuable
+/// extra case before the legacy recorder is deleted in Box 4.1).
 const SCENARIOS: &[&str] = &[
     "move_right_flat",
     "move_left_into_wall",
@@ -400,6 +402,7 @@ const SCENARIOS: &[&str] = &[
     "room_change_rejected",
     "room_cooldown_suppresses_second_request",
     "disconnect_leaves_no_dangling_state",
+    "death_resets_room",
 ];
 
 /// Per-scenario FNV-1a digest of the replayed state lines (the byte-level lock
@@ -423,6 +426,7 @@ const EXPECTED_DIGESTS: &[(&str, u64)] = &[
         17329118923348113968,
     ),
     ("disconnect_leaves_no_dangling_state", 10281079406012701064),
+    ("death_resets_room", 12969738267785875050),
 ];
 
 /// One player block of a `state` line, fields kept as raw text so the exact
@@ -1150,6 +1154,11 @@ fn room_cooldown_suppresses_second_request() {
 #[test]
 fn disconnect_leaves_no_dangling_state() {
     assert_scenario("disconnect_leaves_no_dangling_state");
+}
+
+#[test]
+fn death_resets_room() {
+    assert_scenario("death_resets_room");
 }
 
 /// A replay must be reproducible inside one process too: a second `World` fed

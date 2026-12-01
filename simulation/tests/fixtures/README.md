@@ -16,8 +16,10 @@ produced state lines with the recorded ones.
 
 ## Files
 
-One file per scenario, named `<scenario>.txt`, with the ten scenarios of the
-spec's "Characterization fixtures" section:
+One file per scenario, named `<scenario>.txt`, with the eleven scenarios:
+the spec's ten "Characterization fixtures" plus `death_resets_room` (room
+change + death ordering, recorded as a valuable extra case before the legacy
+recorder is deleted in Box 4.1).
 
 | File | Scenario |
 |------|----------|
@@ -31,6 +33,7 @@ spec's "Characterization fixtures" section:
 | `room_change_rejected.txt` | rejected; unchanged state, cooldown armed |
 | `room_cooldown_suppresses_second_request.txt` | request inside the cooldown; no event |
 | `disconnect_leaves_no_dangling_state.txt` | disconnect removes player; no dangling `shoot_cooldown`/`bullets` |
+| `death_resets_room.txt` | room change + death in one tick; respawn to `(0,0)` |
 
 ## Format (version 1)
 

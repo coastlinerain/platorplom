@@ -1346,7 +1346,7 @@ would not compile for the wrong reason.
 | `simulation/tests/determinism.rs::{ten_thousand_ticks_identical_bytes, permutation_invariance, duplicates_match_last_only, seq_only_variation_leaves_physics_identical, all_floats_finite_after_10k, snapshot_and_output_order}` | AC-11, AC-12, AC-13, **AC-15**, **AC-20**, AC-22, D4, D6, D7, D9 |
 | `simulation/tests/replay.rs::restore_and_continue_matches_uninterrupted` | AC-21, D10 |
 | `simulation/tests/prediction.rs::{buffer_push_replay_fifo, buffer_full_evicts_oldest, drain_acknowledged_removes_older_seqs, input_entry_has_no_shoot, reconcile_replays_unacked_entries, reconcile_replay_forces_shoot_false_and_no_room, reconcile_stale_correction_ignored, reconcile_solid_correction_skips_apply_but_still_acks, reconcile_returns_new_last_acked_seq}` | AC-25, D7 |
-| `simulation/tests/parity.rs` — one test per scenario (`move_right_flat`, `move_left_into_wall`, `jump_arc`, `shoot_miss`, `shoot_hit_and_respawn`, `two_shooters_one_victim`, `room_change_accepted`, `room_change_rejected`, `room_cooldown_suppresses_second_request`, `death_resets_room`) | AC-30 |
+| `simulation/tests/parity.rs` — one test per scenario (`move_right_flat`, `move_left_into_wall`, `jump_arc`, `shoot_miss`, `shoot_hit_and_respawn`, `two_shooters_one_victim`, `room_change_accepted`, `room_change_rejected`, `room_cooldown_suppresses_second_request`, `disconnect_leaves_no_dangling_state`, `death_resets_room`) | AC-30 |
 
 ### Task 4 RED — server on `World`/`step`
 
