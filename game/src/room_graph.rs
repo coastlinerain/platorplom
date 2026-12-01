@@ -12,19 +12,11 @@ pub type RoomCoords = (u8, u8);
 
 /// Which edge of a room a door sits on.
 ///
-/// The variant order is part of the wire format: postcard encodes the variant
-/// index. Do not reorder after release.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum Direction {
-    /// Variant index 0.
-    North,
-    /// Variant index 1.
-    South,
-    /// Variant index 2.
-    East,
-    /// Variant index 3.
-    West,
-}
+/// Transitional re-export: the enum itself moved to `protocol` (Task 0), so
+/// `protocol` no longer depends on `game`. This line keeps every existing
+/// `game::room_graph::Direction` import working until `game` is deleted in
+/// Task 9.
+pub use protocol::Direction;
 
 /// A directed edge from one room edge to the adjacent room.
 ///

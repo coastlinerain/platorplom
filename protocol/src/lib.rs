@@ -1,4 +1,6 @@
-use game::room_graph::Direction;
+mod direction;
+
+pub use direction::Direction;
 
 #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum GamePacket {

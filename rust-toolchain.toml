@@ -1,0 +1,6 @@
+[toolchain]
+# Pinned so every developer and CI build the same compiler. The bit-exact
+# `Direction`/postcard fixtures in `protocol/tests` are recorded on 1.85.0.
+channel = "1.85.0"
+profile = "minimal"
+components = ["rustfmt", "clippy"]
