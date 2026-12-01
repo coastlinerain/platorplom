@@ -1,0 +1,244 @@
+scenario jump_arc
+recorded_from 0653c1e
+stage 0 100.000000 100.000000 0.000000 0.000000 30.000000 38.000000 1.000000 1 0,0 0 0 0
+next_bullet_id 0
+input 1 0 1 false false true false none
+state 1 p0 100.000000 83.666664 0.000000 -16.333334 1.000000 0 0,0 1 0 0 | | |
+input 2 0 2 false false false false none
+state 2 p0 100.000000 67.666664 0.000000 -16.000000 1.000000 0 0,0 2 0 0 | | |
+input 3 0 3 false false false false none
+state 3 p0 100.000000 51.999996 0.000000 -15.666667 1.000000 0 0,0 3 0 0 | | |
+input 4 0 4 false false false false none
+state 4 p0 100.000000 52.000000 0.000000 0.000000 1.000000 0 0,0 4 0 0 | | |
+input 5 0 5 false false false false none
+state 5 p0 100.000000 52.333332 0.000000 0.333333 1.000000 0 0,0 5 0 0 | | |
+input 6 0 6 false false false false none
+state 6 p0 100.000000 53.000000 0.000000 0.666667 1.000000 0 0,0 6 0 0 | | |
+input 7 0 7 false false false false none
+state 7 p0 100.000000 54.000000 0.000000 1.000000 1.000000 0 0,0 7 0 0 | | |
+input 8 0 8 false false false false none
+state 8 p0 100.000000 55.333332 0.000000 1.333333 1.000000 0 0,0 8 0 0 | | |
+input 9 0 9 false false false false none
+state 9 p0 100.000000 57.000000 0.000000 1.666667 1.000000 0 0,0 9 0 0 | | |
+input 10 0 10 false false false false none
+state 10 p0 100.000000 59.000000 0.000000 2.000000 1.000000 0 0,0 10 0 0 | | |
+input 11 0 11 false false false false none
+state 11 p0 100.000000 61.333332 0.000000 2.333333 1.000000 0 0,0 11 0 0 | | |
+input 12 0 12 false false false false none
+state 12 p0 100.000000 64.000000 0.000000 2.666667 1.000000 0 0,0 12 0 0 | | |
+input 13 0 13 false false false false none
+state 13 p0 100.000000 67.000000 0.000000 3.000000 1.000000 0 0,0 13 0 0 | | |
+input 14 0 14 false false false false none
+state 14 p0 100.000000 70.333336 0.000000 3.333333 1.000000 0 0,0 14 0 0 | | |
+input 15 0 15 false false false false none
+state 15 p0 100.000000 74.000000 0.000000 3.666666 1.000000 0 0,0 15 0 0 | | |
+input 16 0 16 false false false false none
+state 16 p0 100.000000 78.000000 0.000000 4.000000 1.000000 0 0,0 16 0 0 | | |
+input 17 0 17 false false false false none
+state 17 p0 100.000000 82.333336 0.000000 4.333333 1.000000 0 0,0 17 0 0 | | |
+input 18 0 18 false false false false none
+state 18 p0 100.000000 87.000000 0.000000 4.666667 1.000000 0 0,0 18 0 0 | | |
+input 19 0 19 false false false false none
+state 19 p0 100.000000 92.000000 0.000000 5.000000 1.000000 0 0,0 19 0 0 | | |
+input 20 0 20 false false false false none
+state 20 p0 100.000000 97.333336 0.000000 5.333333 1.000000 0 0,0 20 0 0 | | |
+input 21 0 21 false false false false none
+state 21 p0 100.000000 103.000000 0.000000 5.666667 1.000000 0 0,0 21 0 0 | | |
+input 22 0 22 false false false false none
+state 22 p0 100.000000 109.000000 0.000000 6.000000 1.000000 0 0,0 22 0 0 | | |
+input 23 0 23 false false false false none
+state 23 p0 100.000000 115.333336 0.000000 6.333334 1.000000 0 0,0 23 0 0 | | |
+input 24 0 24 false false false false none
+state 24 p0 100.000000 122.000000 0.000000 6.666667 1.000000 0 0,0 24 0 0 | | |
+input 25 0 25 false false false false none
+state 25 p0 100.000000 129.000000 0.000000 7.000001 1.000000 0 0,0 25 0 0 | | |
+input 26 0 26 false false false false none
+state 26 p0 100.000000 136.333328 0.000000 7.333334 1.000000 0 0,0 26 0 0 | | |
+input 27 0 27 false false false false none
+state 27 p0 100.000000 144.000000 0.000000 7.666668 1.000000 0 0,0 27 0 0 | | |
+input 28 0 28 false false false false none
+state 28 p0 100.000000 152.000000 0.000000 8.000001 1.000000 0 0,0 28 0 0 | | |
+input 29 0 29 false false false false none
+state 29 p0 100.000000 160.333328 0.000000 8.333334 1.000000 0 0,0 29 0 0 | | |
+input 30 0 30 false false false false none
+state 30 p0 100.000000 169.000000 0.000000 8.666667 1.000000 0 0,0 30 0 0 | | |
+input 31 0 31 false false false false none
+state 31 p0 100.000000 178.000000 0.000000 9.000000 1.000000 0 0,0 31 0 0 | | |
+input 32 0 32 false false false false none
+state 32 p0 100.000000 187.333328 0.000000 9.333333 1.000000 0 0,0 32 0 0 | | |
+input 33 0 33 false false false false none
+state 33 p0 100.000000 197.000000 0.000000 9.666666 1.000000 0 0,0 33 0 0 | | |
+input 34 0 34 false false false false none
+state 34 p0 100.000000 197.000000 0.000000 0.000000 1.000000 0 0,0 34 0 0 | | |
+input 35 0 35 false false false false none
+state 35 p0 100.000000 197.333328 0.000000 0.333333 1.000000 0 0,0 35 0 0 | | |
+input 36 0 36 false false false false none
+state 36 p0 100.000000 198.000000 0.000000 0.666667 1.000000 0 0,0 36 0 0 | | |
+input 37 0 37 false false false false none
+state 37 p0 100.000000 199.000000 0.000000 1.000000 1.000000 0 0,0 37 0 0 | | |
+input 38 0 38 false false false false none
+state 38 p0 100.000000 200.333328 0.000000 1.333333 1.000000 0 0,0 38 0 0 | | |
+input 39 0 39 false false false false none
+state 39 p0 100.000000 200.333328 0.000000 0.000000 1.000000 0 0,0 39 0 0 | | |
+input 40 0 40 false false false false none
+state 40 p0 100.000000 200.666656 0.000000 0.333333 1.000000 0 0,0 40 0 0 | | |
+input 41 0 41 false false false false none
+state 41 p0 100.000000 201.333328 0.000000 0.666667 1.000000 1 0,0 41 0 0 | | |
+input 42 0 42 false false false false none
+state 42 p0 100.000000 201.333328 0.000000 0.000000 1.000000 1 0,0 42 0 0 | | |
+input 43 0 43 false false false false none
+state 43 p0 100.000000 201.666656 0.000000 0.333333 1.000000 1 0,0 43 0 0 | | |
+input 44 0 44 false false false false none
+state 44 p0 100.000000 201.666656 0.000000 0.000000 1.000000 1 0,0 44 0 0 | | |
+input 45 0 45 false false false false none
+state 45 p0 100.000000 201.999985 0.000000 0.333333 1.000000 1 0,0 45 0 0 | | |
+input 46 0 46 false false false false none
+state 46 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 46 0 0 | | |
+input 47 0 47 false false false false none
+state 47 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 47 0 0 | | |
+input 48 0 48 false false false false none
+state 48 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 48 0 0 | | |
+input 49 0 49 false false false false none
+state 49 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 49 0 0 | | |
+input 50 0 50 false false false false none
+state 50 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 50 0 0 | | |
+input 51 0 51 false false false false none
+state 51 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 51 0 0 | | |
+input 52 0 52 false false false false none
+state 52 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 52 0 0 | | |
+input 53 0 53 false false false false none
+state 53 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 53 0 0 | | |
+input 54 0 54 false false false false none
+state 54 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 54 0 0 | | |
+input 55 0 55 false false false false none
+state 55 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 55 0 0 | | |
+input 56 0 56 false false false false none
+state 56 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 56 0 0 | | |
+input 57 0 57 false false false false none
+state 57 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 57 0 0 | | |
+input 58 0 58 false false false false none
+state 58 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 58 0 0 | | |
+input 59 0 59 false false false false none
+state 59 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 59 0 0 | | |
+input 60 0 60 false false false false none
+state 60 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 60 0 0 | | |
+input 61 0 61 false false false false none
+state 61 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 61 0 0 | | |
+input 62 0 62 false false false false none
+state 62 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 62 0 0 | | |
+input 63 0 63 false false false false none
+state 63 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 63 0 0 | | |
+input 64 0 64 false false false false none
+state 64 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 64 0 0 | | |
+input 65 0 65 false false false false none
+state 65 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 65 0 0 | | |
+input 66 0 66 false false false false none
+state 66 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 66 0 0 | | |
+input 67 0 67 false false false false none
+state 67 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 67 0 0 | | |
+input 68 0 68 false false false false none
+state 68 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 68 0 0 | | |
+input 69 0 69 false false false false none
+state 69 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 69 0 0 | | |
+input 70 0 70 false false false false none
+state 70 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 70 0 0 | | |
+input 71 0 71 false false false false none
+state 71 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 71 0 0 | | |
+input 72 0 72 false false false false none
+state 72 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 72 0 0 | | |
+input 73 0 73 false false false false none
+state 73 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 73 0 0 | | |
+input 74 0 74 false false false false none
+state 74 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 74 0 0 | | |
+input 75 0 75 false false false false none
+state 75 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 75 0 0 | | |
+input 76 0 76 false false false false none
+state 76 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 76 0 0 | | |
+input 77 0 77 false false false false none
+state 77 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 77 0 0 | | |
+input 78 0 78 false false false false none
+state 78 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 78 0 0 | | |
+input 79 0 79 false false false false none
+state 79 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 79 0 0 | | |
+input 80 0 80 false false false false none
+state 80 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 80 0 0 | | |
+input 81 0 81 false false false false none
+state 81 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 81 0 0 | | |
+input 82 0 82 false false false false none
+state 82 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 82 0 0 | | |
+input 83 0 83 false false false false none
+state 83 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 83 0 0 | | |
+input 84 0 84 false false false false none
+state 84 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 84 0 0 | | |
+input 85 0 85 false false false false none
+state 85 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 85 0 0 | | |
+input 86 0 86 false false false false none
+state 86 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 86 0 0 | | |
+input 87 0 87 false false false false none
+state 87 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 87 0 0 | | |
+input 88 0 88 false false false false none
+state 88 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 88 0 0 | | |
+input 89 0 89 false false false false none
+state 89 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 89 0 0 | | |
+input 90 0 90 false false false false none
+state 90 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 90 0 0 | | |
+input 91 0 91 false false false false none
+state 91 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 91 0 0 | | |
+input 92 0 92 false false false false none
+state 92 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 92 0 0 | | |
+input 93 0 93 false false false false none
+state 93 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 93 0 0 | | |
+input 94 0 94 false false false false none
+state 94 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 94 0 0 | | |
+input 95 0 95 false false false false none
+state 95 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 95 0 0 | | |
+input 96 0 96 false false false false none
+state 96 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 96 0 0 | | |
+input 97 0 97 false false false false none
+state 97 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 97 0 0 | | |
+input 98 0 98 false false false false none
+state 98 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 98 0 0 | | |
+input 99 0 99 false false false false none
+state 99 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 99 0 0 | | |
+input 100 0 100 false false false false none
+state 100 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 100 0 0 | | |
+input 101 0 101 false false false false none
+state 101 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 101 0 0 | | |
+input 102 0 102 false false false false none
+state 102 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 102 0 0 | | |
+input 103 0 103 false false false false none
+state 103 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 103 0 0 | | |
+input 104 0 104 false false false false none
+state 104 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 104 0 0 | | |
+input 105 0 105 false false false false none
+state 105 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 105 0 0 | | |
+input 106 0 106 false false false false none
+state 106 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 106 0 0 | | |
+input 107 0 107 false false false false none
+state 107 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 107 0 0 | | |
+input 108 0 108 false false false false none
+state 108 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 108 0 0 | | |
+input 109 0 109 false false false false none
+state 109 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 109 0 0 | | |
+input 110 0 110 false false false false none
+state 110 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 110 0 0 | | |
+input 111 0 111 false false false false none
+state 111 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 111 0 0 | | |
+input 112 0 112 false false false false none
+state 112 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 112 0 0 | | |
+input 113 0 113 false false false false none
+state 113 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 113 0 0 | | |
+input 114 0 114 false false false false none
+state 114 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 114 0 0 | | |
+input 115 0 115 false false false false none
+state 115 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 115 0 0 | | |
+input 116 0 116 false false false false none
+state 116 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 116 0 0 | | |
+input 117 0 117 false false false false none
+state 117 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 117 0 0 | | |
+input 118 0 118 false false false false none
+state 118 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 118 0 0 | | |
+input 119 0 119 false false false false none
+state 119 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 119 0 0 | | |
+input 120 0 120 false false false false none
+state 120 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 120 0 0 | | |

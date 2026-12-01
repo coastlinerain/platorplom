@@ -1,0 +1,124 @@
+scenario move_right_flat
+recorded_from 0653c1e
+stage 0 100.000000 100.000000 0.000000 0.000000 30.000000 38.000000 1.000000 0 0,0 0 0 0
+next_bullet_id 0
+input 1 0 1 false true false false none
+state 1 p0 106.666664 100.333336 6.666667 0.333333 1.000000 0 0,0 1 0 0 | | |
+input 2 0 2 false true false false none
+state 2 p0 113.333328 101.000000 6.666667 0.666667 1.000000 0 0,0 2 0 0 | | |
+input 3 0 3 false true false false none
+state 3 p0 119.999992 102.000000 6.666667 1.000000 1.000000 0 0,0 3 0 0 | | |
+input 4 0 4 false true false false none
+state 4 p0 126.666656 103.333336 6.666667 1.333333 1.000000 0 0,0 4 0 0 | | |
+input 5 0 5 false true false false none
+state 5 p0 126.666664 105.000000 6.666667 1.666667 1.000000 0 0,0 5 0 0 | | |
+input 6 0 6 false true false false none
+state 6 p0 126.666664 107.000000 6.666667 2.000000 1.000000 0 0,0 6 0 0 | | |
+input 7 0 7 false true false false none
+state 7 p0 126.666664 109.333336 6.666667 2.333333 1.000000 0 0,0 7 0 0 | | |
+input 8 0 8 false true false false none
+state 8 p0 126.666664 112.000000 6.666667 2.666667 1.000000 0 0,0 8 0 0 | | |
+input 9 0 9 false true false false none
+state 9 p0 126.666664 115.000000 6.666667 3.000000 1.000000 0 0,0 9 0 0 | | |
+input 10 0 10 false true false false none
+state 10 p0 126.666664 118.333336 6.666667 3.333333 1.000000 0 0,0 10 0 0 | | |
+input 11 0 11 false true false false none
+state 11 p0 126.666664 122.000000 6.666667 3.666666 1.000000 0 0,0 11 0 0 | | |
+input 12 0 12 false true false false none
+state 12 p0 126.666664 126.000000 6.666667 4.000000 1.000000 0 0,0 12 0 0 | | |
+input 13 0 13 false true false false none
+state 13 p0 126.666664 130.333328 6.666667 4.333333 1.000000 0 0,0 13 0 0 | | |
+input 14 0 14 false true false false none
+state 14 p0 126.666664 135.000000 6.666667 4.666667 1.000000 0 0,0 14 0 0 | | |
+input 15 0 15 false true false false none
+state 15 p0 126.666664 140.000000 6.666667 5.000000 1.000000 0 0,0 15 0 0 | | |
+input 16 0 16 false true false false none
+state 16 p0 126.666664 145.333328 6.666667 5.333333 1.000000 0 0,0 16 0 0 | | |
+input 17 0 17 false true false false none
+state 17 p0 126.666664 151.000000 6.666667 5.666667 1.000000 0 0,0 17 0 0 | | |
+input 18 0 18 false true false false none
+state 18 p0 126.666664 157.000000 6.666667 6.000000 1.000000 0 0,0 18 0 0 | | |
+input 19 0 19 false true false false none
+state 19 p0 126.666664 163.333328 6.666667 6.333334 1.000000 0 0,0 19 0 0 | | |
+input 20 0 20 false true false false none
+state 20 p0 133.333328 170.000000 6.666667 6.666667 1.000000 0 0,0 20 0 0 | | |
+input 21 0 21 false true false false none
+state 21 p0 140.000000 177.000000 6.666667 7.000001 1.000000 0 0,0 21 0 0 | | |
+input 22 0 22 false true false false none
+state 22 p0 146.666672 184.333328 6.666667 7.333334 1.000000 0 0,0 22 0 0 | | |
+input 23 0 23 false true false false none
+state 23 p0 153.333344 192.000000 6.666667 7.666668 1.000000 0 0,0 23 0 0 | | |
+input 24 0 24 false true false false none
+state 24 p0 160.000015 200.000000 6.666667 8.000001 1.000000 0 0,0 24 0 0 | | |
+input 25 0 25 false true false false none
+state 25 p0 166.666687 208.333328 6.666667 8.333334 1.000000 0 0,0 25 0 0 | | |
+input 26 0 26 false true false false none
+state 26 p0 173.333359 217.000000 6.666667 8.666667 1.000000 0 0,0 26 0 0 | | |
+input 27 0 27 false true false false none
+state 27 p0 180.000031 226.000000 6.666667 9.000000 1.000000 0 0,0 27 0 0 | | |
+input 28 0 28 false true false false none
+state 28 p0 186.666702 235.333328 6.666667 9.333333 1.000000 0 0,0 28 0 0 | | |
+input 29 0 29 false true false false none
+state 29 p0 193.333374 245.000000 6.666667 9.666666 1.000000 0 0,0 29 0 0 | | |
+input 30 0 30 false true false false none
+state 30 p0 200.000046 255.000000 6.666667 9.999999 1.000000 0 0,0 30 0 0 | | |
+input 31 0 31 false true false false none
+state 31 p0 206.666718 265.333344 6.666667 10.333332 1.000000 0 0,0 31 0 0 | | |
+input 32 0 32 false true false false none
+state 32 p0 206.666718 276.000000 6.666667 10.666665 1.000000 0 0,0 32 0 0 | | |
+input 33 0 33 false true false false none
+state 33 p0 206.666718 287.000000 6.666667 10.999998 1.000000 0 0,0 33 0 0 | | |
+input 34 0 34 false true false false none
+state 34 p0 206.666718 298.333344 6.666667 11.333331 1.000000 0 0,0 34 0 0 | | |
+input 35 0 35 false true false false none
+state 35 p0 206.666718 310.000000 6.666667 11.666664 1.000000 0 0,0 35 0 0 | | |
+input 36 0 36 false true false false none
+state 36 p0 206.666718 310.000000 6.666667 0.000000 1.000000 0 0,0 36 0 0 | | |
+input 37 0 37 false true false false none
+state 37 p0 206.666718 310.333344 6.666667 0.333333 1.000000 0 0,0 37 0 0 | | |
+input 38 0 38 false true false false none
+state 38 p0 206.666718 311.000000 6.666667 0.666667 1.000000 0 0,0 38 0 0 | | |
+input 39 0 39 false true false false none
+state 39 p0 206.666718 312.000000 6.666667 1.000000 1.000000 0 0,0 39 0 0 | | |
+input 40 0 40 false true false false none
+state 40 p0 206.666718 313.333344 6.666667 1.333333 1.000000 0 0,0 40 0 0 | | |
+input 41 0 41 false true false false none
+state 41 p0 206.666718 315.000000 6.666667 1.666667 1.000000 0 0,0 41 0 0 | | |
+input 42 0 42 false true false false none
+state 42 p0 206.666718 317.000000 6.666667 2.000000 1.000000 0 0,0 42 0 0 | | |
+input 43 0 43 false true false false none
+state 43 p0 206.666718 319.333344 6.666667 2.333333 1.000000 0 0,0 43 0 0 | | |
+input 44 0 44 false true false false none
+state 44 p0 206.666718 319.333344 6.666667 0.000000 1.000000 0 0,0 44 0 0 | | |
+input 45 0 45 false true false false none
+state 45 p0 206.666718 319.666687 6.666667 0.333333 1.000000 0 0,0 45 0 0 | | |
+input 46 0 46 false true false false none
+state 46 p0 206.666718 320.333344 6.666667 0.666667 1.000000 0 0,0 46 0 0 | | |
+input 47 0 47 false true false false none
+state 47 p0 213.333389 321.333344 6.666667 1.000000 1.000000 1 0,0 47 0 0 | | |
+input 48 0 48 false true false false none
+state 48 p0 220.000061 321.333344 6.666667 0.000000 1.000000 1 0,0 48 0 0 | | |
+input 49 0 49 false true false false none
+state 49 p0 226.666733 321.666687 6.666667 0.333333 1.000000 1 0,0 49 0 0 | | |
+input 50 0 50 false true false false none
+state 50 p0 233.333405 321.666687 6.666667 0.000000 1.000000 1 0,0 50 0 0 | | |
+input 51 0 51 false true false false none
+state 51 p0 240.000076 321.666687 6.666667 0.000000 1.000000 1 0,0 51 0 0 | | |
+input 52 0 52 false true false false none
+state 52 p0 246.666748 321.666687 6.666667 0.000000 1.000000 1 0,0 52 0 0 | | |
+input 53 0 53 false true false false none
+state 53 p0 253.333420 321.666687 6.666667 0.000000 1.000000 1 0,0 53 0 0 | | |
+input 54 0 54 false true false false none
+state 54 p0 260.000092 321.666687 6.666667 0.000000 1.000000 1 0,0 54 0 0 | | |
+input 55 0 55 false true false false none
+state 55 p0 266.666748 321.666687 6.666667 0.000000 1.000000 1 0,0 55 0 0 | | |
+input 56 0 56 false true false false none
+state 56 p0 273.333405 321.666687 6.666667 0.000000 1.000000 1 0,0 56 0 0 | | |
+input 57 0 57 false true false false none
+state 57 p0 280.000061 321.666687 6.666667 0.000000 1.000000 1 0,0 57 0 0 | | |
+input 58 0 58 false true false false none
+state 58 p0 286.666718 321.666687 6.666667 0.000000 1.000000 1 0,0 58 0 0 | | |
+input 59 0 59 false true false false none
+state 59 p0 293.333374 321.666687 6.666667 0.000000 1.000000 1 0,0 59 0 0 | | |
+input 60 0 60 false true false false none
+state 60 p0 300.000031 321.666687 6.666667 0.000000 1.000000 1 0,0 60 0 0 | | |

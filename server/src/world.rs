@@ -459,6 +459,19 @@ impl ServerWorld {
     pub fn max_seq(&self) -> &HashMap<u8, u16> {
         &self.max_seq
     }
+
+    /// Read-only view of one player's shoot cooldown (R7-MB). The recorder in
+    /// `server/tests/record_parity_fixtures.rs` runs as an integration test and
+    /// cannot see the private map; this accessor dies with the shim in Box 6.6.
+    pub fn shoot_cooldown(&self, id: u8) -> u8 {
+        self.shoot_cooldown.get(&id).copied().unwrap_or(0)
+    }
+
+    /// Read-only view of one player's room-change cooldown (R7-MB). Same
+    /// lifetime as `shoot_cooldown`: deleted with the legacy shim in Box 6.6.
+    pub fn room_change_cooldown(&self, id: u8) -> u8 {
+        self.room_change_cooldown.get(&id).copied().unwrap_or(0)
+    }
 }
 
 impl Default for ServerWorld {

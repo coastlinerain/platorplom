@@ -1,0 +1,24 @@
+scenario room_change_rejected
+recorded_from 0653c1e
+stage 1 100.000000 200.000000 0.000000 0.000000 30.000000 38.000000 1.000000 1 0,0 0 0 0
+next_bullet_id 0
+input 1 1 1 false false false false east
+state 1 p1 100.000000 200.333328 0.000000 0.333333 1.000000 0 0,0 1 0 5 | | |p1:0:0,0:100.000000,200.000000
+input 2 1 2 false false false false none
+state 2 p1 100.000000 201.000000 0.000000 0.666667 1.000000 1 0,0 2 0 4 | | |
+input 3 1 3 false false false false none
+state 3 p1 100.000000 201.000000 0.000000 0.000000 1.000000 1 0,0 3 0 3 | | |
+input 4 1 4 false false false false none
+state 4 p1 100.000000 201.333328 0.000000 0.333333 1.000000 1 0,0 4 0 2 | | |
+input 5 1 5 false false false false none
+state 5 p1 100.000000 201.333328 0.000000 0.000000 1.000000 1 0,0 5 0 1 | | |
+input 6 1 6 false false false false none
+state 6 p1 100.000000 201.666656 0.000000 0.333333 1.000000 1 0,0 6 0 0 | | |
+input 7 1 7 false false false false none
+state 7 p1 100.000000 201.666656 0.000000 0.000000 1.000000 1 0,0 7 0 0 | | |
+input 8 1 8 false false false false none
+state 8 p1 100.000000 201.999985 0.000000 0.333333 1.000000 1 0,0 8 0 0 | | |
+input 9 1 9 false false false false none
+state 9 p1 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 9 0 0 | | |
+input 10 1 10 false false false false none
+state 10 p1 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 10 0 0 | | |

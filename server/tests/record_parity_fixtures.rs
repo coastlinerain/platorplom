@@ -54,7 +54,7 @@ struct Recorder {
     world: ServerWorld,
     held: BTreeMap<u8, (bool, bool)>,
     seqs: BTreeMap<u8, u16>,
-    stages: Vec<Stage>,
+    stage_lines: Vec<(u8, String)>,
     tick: u64,
     transitions: Vec<u64>,
     lines: Vec<String>,
@@ -66,7 +66,7 @@ impl Recorder {
             world: ServerWorld::new(),
             held: BTreeMap::new(),
             seqs: BTreeMap::new(),
-            stages: Vec::new(),
+            stage_lines: Vec::new(),
             tick: 0,
             transitions: Vec::new(),
             lines: Vec::new(),
@@ -85,7 +85,32 @@ impl Recorder {
         }
         self.held.insert(stage.id, (false, false));
         self.seqs.insert(stage.id, 0);
-        self.stages.push(stage);
+
+        // Capture the initial state now: by `render_fixture` time the world has
+        // advanced, and the fixture's `stage` line is the pre-tick truth.
+        let player = &self.world.players()[&stage.id];
+        let room = self.world.coords()[&stage.id];
+        let seq = self.world.max_seq().get(&stage.id).copied().unwrap_or(0);
+        self.stage_lines.push((
+            stage.id,
+            format!(
+                "stage {} {:.6} {:.6} {:.6} {:.6} {:.6} {:.6} {:.6} {} {},{} {} {} {}",
+                stage.id,
+                player.pos.x,
+                player.pos.y,
+                player.vel.x,
+                player.vel.y,
+                player.w,
+                player.h,
+                player.dir,
+                u8::from(player.grounded),
+                room.0,
+                room.1,
+                seq,
+                self.world.shoot_cooldown(stage.id),
+                self.world.room_change_cooldown(stage.id),
+            ),
+        ));
     }
 
     fn player_ids(&self) -> Vec<u8> {
@@ -261,29 +286,11 @@ impl Recorder {
             ));
         }
 
-        let mut stages = self.stages.iter().collect::<Vec<_>>();
-        stages.sort_by_key(|stage| stage.id);
-        for stage in stages {
-            let player = &self.world.players()[&stage.id];
-            let room = self.world.coords()[&stage.id];
-            let seq = self.world.max_seq().get(&stage.id).copied().unwrap_or(0);
-            out.push_str(&format!(
-                "stage {} {:.6} {:.6} {:.6} {:.6} {:.6} {:.6} {:.6} {} {},{} {} {} {}\n",
-                stage.id,
-                player.pos.x,
-                player.pos.y,
-                player.vel.x,
-                player.vel.y,
-                player.w,
-                player.h,
-                player.dir,
-                u8::from(player.grounded),
-                room.0,
-                room.1,
-                seq,
-                self.world.shoot_cooldown(stage.id),
-                self.world.room_change_cooldown(stage.id),
-            ));
+        let mut stage_lines = self.stage_lines.iter().collect::<Vec<_>>();
+        stage_lines.sort_by_key(|(id, _)| *id);
+        for (_, line) in stage_lines {
+            out.push_str(line);
+            out.push('\n');
         }
 
         // A fresh `ServerWorld` starts its allocator at 0 and no scenario
@@ -585,12 +592,15 @@ fn death_resets_room() -> Recorder {
     recorder
 }
 
+/// A named scenario builder.
+type Scenario = (&'static str, fn() -> Recorder);
+
 #[test]
 #[ignore = "writes simulation/tests/fixtures; run once in Box 3.1 (deleted in Box 4.1)"]
 fn record_all_parity_fixtures() {
     let dir = fixtures_dir();
 
-    let scenarios: [(&str, fn() -> Recorder); 10] = [
+    let scenarios: [Scenario; 10] = [
         ("move_right_flat", move_right_flat),
         ("move_left_into_wall", move_left_into_wall),
         ("jump_arc", jump_arc),

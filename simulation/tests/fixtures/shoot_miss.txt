@@ -1,0 +1,44 @@
+scenario shoot_miss
+recorded_from 0653c1e
+stage 0 100.000000 200.000000 0.000000 0.000000 30.000000 38.000000 1.000000 1 0,0 0 0 0
+next_bullet_id 0
+input 1 0 1 false false false true none
+state 1 p0 100.000000 200.333328 0.000000 0.333333 1.000000 0 0,0 1 4 0 |0:115.000000,219.333328:1.000000:0:1 | |
+input 2 0 2 false false false false none
+state 2 p0 100.000000 201.000000 0.000000 0.666667 1.000000 1 0,0 2 3 0 | | |
+input 3 0 3 false false false false none
+state 3 p0 100.000000 201.000000 0.000000 0.000000 1.000000 1 0,0 3 2 0 | | |
+input 4 0 4 false false false false none
+state 4 p0 100.000000 201.333328 0.000000 0.333333 1.000000 1 0,0 4 1 0 | | |
+input 5 0 5 false false false false none
+state 5 p0 100.000000 201.333328 0.000000 0.000000 1.000000 1 0,0 5 0 0 | | |
+input 6 0 6 false false false false none
+state 6 p0 100.000000 201.666656 0.000000 0.333333 1.000000 1 0,0 6 0 0 | | |
+input 7 0 7 false false false false none
+state 7 p0 100.000000 201.666656 0.000000 0.000000 1.000000 1 0,0 7 0 0 | | |
+input 8 0 8 false false false false none
+state 8 p0 100.000000 201.999985 0.000000 0.333333 1.000000 1 0,0 8 0 0 | | |
+input 9 0 9 false false false false none
+state 9 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 9 0 0 | | |
+input 10 0 10 false false false true none
+state 10 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 10 4 0 |1:115.000000,220.999985:1.000000:0:10 | |
+input 11 0 11 false false false false none
+state 11 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 11 3 0 | | |
+input 12 0 12 false false false false none
+state 12 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 12 2 0 | | |
+input 13 0 13 false false false false none
+state 13 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 13 1 0 | | |
+input 14 0 14 false false false false none
+state 14 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 14 0 0 | | |
+input 15 0 15 false false false false none
+state 15 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 15 0 0 | | |
+input 16 0 16 false false false false none
+state 16 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 16 0 0 | | |
+input 17 0 17 false false false false none
+state 17 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 17 0 0 | | |
+input 18 0 18 false false false false none
+state 18 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 18 0 0 | | |
+input 19 0 19 false false false false none
+state 19 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 19 0 0 | | |
+input 20 0 20 false false false false none
+state 20 p0 100.000000 201.999985 0.000000 0.000000 1.000000 1 0,0 20 0 0 | | |
