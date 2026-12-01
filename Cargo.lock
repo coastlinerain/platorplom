@@ -123,6 +123,7 @@ dependencies = [
  "metroidvania-server",
  "postcard",
  "protocol",
+ "serde_json",
 ]
 
 [[package]]
@@ -343,6 +344,7 @@ name = "metroidvania-rust"
 version = "0.1.0"
 dependencies = [
  "crossbeam-channel",
+ "fontdue",
  "game",
  "glam",
  "laminar",

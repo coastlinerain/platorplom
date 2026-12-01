@@ -813,7 +813,7 @@ Every phase is a sequence of commits on `refactor/370-architecture-refactor`, br
 
 ### Phase 0 — Protocol layering fix
 
-**Work.** Move `Direction` to `protocol`; drop `game` from `protocol`; add `game = { path = "../protocol" }` temporarily and re-export `pub use protocol::Direction;` in `game::room_graph` (and later `simulation::room_graph`); update `protocol/tests/round_trip.rs` to import `protocol::Direction`; add the byte-fixture test.
+**Work.** Move `Direction` to `protocol`; drop `game` from `protocol`; add `protocol = { path = "../protocol" }` temporarily and re-export `pub use protocol::Direction;` in `game::room_graph` (and later `simulation::room_graph`); update `protocol/tests/round_trip.rs` to import `protocol::Direction`; add the byte-fixture test.
 
 **Why first.** `protocol → game` plus `simulation → protocol` would be a cycle. The wire crate must be the bottom of the graph.
 

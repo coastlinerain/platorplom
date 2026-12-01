@@ -243,7 +243,7 @@ fn round_trip_room_change_response() {
 fn protocol_has_no_game_dependency() {
     let output = Command::new("cargo")
         .args([
-            "tree", "-p", "protocol", "--depth", "1", "--edges", "normal",
+            "tree", "-p", "protocol", "--depth", "1", "--edges", "normal", "--locked",
         ])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()

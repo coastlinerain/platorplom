@@ -3,8 +3,8 @@
 //!
 //! The expected literals below are **recorded**, not hand-derived. They were
 //! dumped from the pre-move implementation (`game::room_graph::Direction`)
-//! with postcard 1.1.3 using `dump_recorded_bytes`; the helper reproduces the
-//! same output after the move:
+//! with postcard 1.2.0 using `dump_recorded_bytes`; the bytes are identical
+//! under postcard 1.1.3. The helper reproduces the same output after the move:
 //!
 //! ```text
 //! cargo test -p protocol --test direction_bytes -- --ignored --nocapture

@@ -25,23 +25,35 @@ fn read_repo_file(relative: &str) -> String {
         .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()))
 }
 
-/// The `[workspace] members = [...]` list of the root manifest.
-fn workspace_members(workspace_manifest: &str) -> Vec<String> {
-    let line = workspace_manifest
-        .lines()
-        .find(|line| line.trim_start().starts_with("members"))
-        .expect("workspace Cargo.toml must declare `members`");
-    let (_, after_open) = line
-        .split_once('[')
-        .expect("workspace `members` must be an array");
-    let (list, _) = after_open
-        .split_once(']')
-        .expect("workspace `members` array must close");
+/// Parse workspace members using cargo metadata for robustness.
+/// Returns (crate_name, manifest_dir) pairs for workspace members.
+fn workspace_members() -> Vec<(String, String)> {
+    let output = std::process::Command::new("cargo")
+        .args(["metadata", "--format-version=1", "--no-deps"])
+        .current_dir(workspace_root())
+        .output()
+        .expect("Failed to run cargo metadata");
 
-    list.split(',')
-        .map(|entry| entry.trim().trim_matches('"'))
-        .filter(|entry| !entry.is_empty())
-        .map(str::to_string)
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let metadata: serde_json::Value =
+        serde_json::from_str(&stdout).expect("cargo metadata output must be valid JSON");
+
+    metadata["packages"]
+        .as_array()
+        .expect("metadata.packages must be an array")
+        .iter()
+        .filter_map(|pkg| {
+            let name = pkg["name"].as_str()?;
+            let manifest_path = pkg["manifest_path"].as_str()?;
+            let manifest_path = Path::new(manifest_path);
+            // Only include packages from the workspace root (exclude external deps)
+            if manifest_path.starts_with(workspace_root()) {
+                let dir = manifest_path.parent()?.to_string_lossy().to_string();
+                Some((name.to_string(), dir))
+            } else {
+                None
+            }
+        })
         .collect()
 }
 
@@ -56,12 +68,8 @@ fn rust_toolchain_pins_1_85_0() {
         "rust-toolchain.toml must pin channel = \"1.85.0\", got:\n{toolchain}"
     );
     assert!(
-        toolchain.contains("rustfmt"),
-        "rust-toolchain.toml must request the rustfmt component, got:\n{toolchain}"
-    );
-    assert!(
-        toolchain.contains("clippy"),
-        "rust-toolchain.toml must request the clippy component, got:\n{toolchain}"
+        toolchain.contains("components = [\"rustfmt\", \"clippy\"]"),
+        "rust-toolchain.toml must request components = [\"rustfmt\", \"clippy\"], got:\n{toolchain}"
     );
 }
 
@@ -69,14 +77,14 @@ fn rust_toolchain_pins_1_85_0() {
 /// compiler older than the pinned toolchain is rejected at manifest level too.
 #[test]
 fn every_workspace_manifest_declares_rust_version_1_85() {
-    let members = workspace_members(&read_repo_file("Cargo.toml"));
+    let members = workspace_members();
     assert!(
         !members.is_empty(),
         "workspace Cargo.toml listed no members"
     );
 
-    for member in members {
-        let manifest_path = format!("{member}/Cargo.toml");
+    for (_name, dir) in members {
+        let manifest_path = format!("{dir}/Cargo.toml");
         let manifest = read_repo_file(&manifest_path);
         let declares_1_85 = manifest.lines().any(|line| {
             let line = line.trim();
@@ -85,7 +93,7 @@ fn every_workspace_manifest_declares_rust_version_1_85() {
 
         assert!(
             declares_1_85,
-            "{manifest_path} must declare `rust-version = \"1.85\"`, got:\n{manifest}"
+            "{dir}/Cargo.toml must declare `rust-version = \"1.85\"`, got:\n{manifest}"
         );
     }
 }
@@ -96,24 +104,36 @@ fn every_workspace_manifest_declares_rust_version_1_85() {
 fn quality_job_pins_toolchain_and_locked_tests() {
     let ci = read_repo_file(".github/workflows/ci.yml");
 
+    // Find the quality job section
+    let quality_section = ci
+        .lines()
+        .skip_while(|line| !line.trim().starts_with("quality:"))
+        .take_while(|line| !line.trim().starts_with("  ") || line.starts_with("    "))
+        .collect::<Vec<_>>()
+        .join("\n");
+
     assert!(
-        ci.lines().any(|line| line.trim() == "quality:"),
+        !quality_section.is_empty(),
         "ci.yml must keep the `quality` job, got:\n{ci}"
     );
     assert!(
-        ci.contains("dtolnay/rust-toolchain@1.85.0"),
-        "the quality job must use dtolnay/rust-toolchain@1.85.0, got:\n{ci}"
+        quality_section.contains("dtolnay/rust-toolchain@1.85.0"),
+        "the quality job must use dtolnay/rust-toolchain@1.85.0, got:\n{quality_section}"
     );
     assert!(
-        !ci.contains("dtolnay/rust-toolchain@stable"),
-        "the quality job must not fall back to @stable, got:\n{ci}"
+        !quality_section.contains("dtolnay/rust-toolchain@stable"),
+        "the quality job must not fall back to @stable, got:\n{quality_section}"
     );
     assert!(
-        ci.contains("components: rustfmt, clippy"),
-        "the toolchain step must keep rustfmt and clippy, got:\n{ci}"
+        quality_section.contains("components: rustfmt, clippy"),
+        "the toolchain step must keep components: rustfmt, clippy, got:\n{quality_section}"
     );
     assert!(
-        ci.contains("cargo test --workspace --locked"),
-        "the quality job must run `cargo test --workspace --locked`, got:\n{ci}"
+        quality_section.contains("cargo test --workspace --locked"),
+        "the quality job must run `cargo test --workspace --locked`, got:\n{quality_section}"
+    );
+    assert!(
+        quality_section.contains("cargo clippy"),
+        "the quality job must run clippy, got:\n{quality_section}"
     );
 }
