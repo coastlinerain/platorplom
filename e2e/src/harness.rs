@@ -1,4 +1,9 @@
-use game::entities::player::PlayerInput;
+// Task 4 (Box 4.1, R6-M1/R7-m1): this file-level name stays the *client*
+// `game` type for as long as the client prediction block below calls `game`'s
+// `Player::update`. The server shim call site names the `simulation` type
+// fully qualified, and the prediction block names `GamePlayerInput`, so no
+// local `use` shadows either one. Box 5.1 deletes the alias with that block.
+use game::entities::player::PlayerInput as GamePlayerInput;
 use game::maps::Map;
 use metroidvania_rust::network::prediction;
 use metroidvania_rust::network::world::handle_packet;
@@ -240,9 +245,12 @@ impl TestHarness {
                         shoot,
                         seq,
                     }) => {
+                        // Box 4.1 (R7-m1): the shim takes the `simulation`
+                        // type, spelled fully qualified so the file-level
+                        // `GamePlayerInput` alias keeps its single client use.
                         self.server.apply_input(
                             id,
-                            PlayerInput {
+                            simulation::entities::player::PlayerInput {
                                 move_left,
                                 move_right,
                                 jump,
@@ -309,18 +317,26 @@ impl TestHarness {
         }
 
         // Step 5: Broadcast PlayerPos to ALL clients.
+        // Box 4.1 (M2): a snapshot is the only read path — `players()`,
+        // `coords()` and `max_seq()` are deleted from the shim.
         self.last_broadcasts.clear();
-        let snapshots: Vec<(u8, f32, f32, f32, u8, u8, u16)> = {
-            self.server
-                .players()
-                .iter()
-                .map(|(&pid, p)| {
-                    let (lx, ly) = self.server.coords().get(&pid).copied().unwrap_or((0, 0));
-                    let last_seq = self.server.max_seq().get(&pid).copied().unwrap_or(0);
-                    (pid, p.pos.x, p.pos.y, p.dir, lx, ly, last_seq)
-                })
-                .collect()
-        };
+        let snapshots: Vec<(u8, f32, f32, f32, u8, u8, u16)> = self
+            .server
+            .snapshot()
+            .players
+            .iter()
+            .map(|player| {
+                (
+                    player.id,
+                    player.pos.x,
+                    player.pos.y,
+                    player.dir,
+                    player.room.0,
+                    player.room.1,
+                    player.last_input_seq,
+                )
+            })
+            .collect();
 
         for (c_idx, tx) in self.to_clients.iter().enumerate() {
             let handle = self.clients[c_idx].handle;
@@ -376,7 +392,10 @@ impl TestHarness {
                     .get(coords.1)
                     .and_then(|row| row.get(coords.0));
                 if let Some(level) = maybe_level {
-                    let local_input = PlayerInput {
+                    // Box 4.1 (R7-m1): this block still calls `game`'s
+                    // `Player::update`, so it names the `game` type through the
+                    // file-level alias. Box 5.1 deletes the block and the alias.
+                    let local_input = GamePlayerInput {
                         move_left: client.world.move_left,
                         move_right: client.world.move_right,
                         jump: client.world.pressed_jump,
@@ -450,11 +469,20 @@ impl TestHarness {
         }
     }
 
+    /// Stage the authoritative position (Box 4.1, F-B2/R7-n1): `players_mut`
+    /// is deleted, so the only legal write path is clone the snapshot, mutate
+    /// one player and `apply_snapshot`. The clone preserves the tick and every
+    /// other player, so staging stays local.
     pub fn set_server_player_pos(&mut self, handle: ClientHandle, x: f32, y: f32) {
         let player_id = self.player_id_for(handle);
-        if let Some(player) = self.server.players_mut().get_mut(&player_id) {
-            player.pos = glam::Vec2::new(x, y);
-        }
+        let mut snapshot = self.server.snapshot();
+        snapshot
+            .players
+            .iter_mut()
+            .find(|player| player.id == player_id)
+            .expect("player in snapshot")
+            .pos = glam::Vec2::new(x, y);
+        self.server.apply_snapshot(&snapshot);
     }
 
     /// Room-only server teleport (`force_teleport`) that preserves the player's
@@ -468,9 +496,14 @@ impl TestHarness {
 
     pub fn set_server_player_grounded(&mut self, handle: ClientHandle, grounded: bool) {
         let player_id = self.player_id_for(handle);
-        if let Some(player) = self.server.players_mut().get_mut(&player_id) {
-            player.grounded = grounded;
-        }
+        let mut snapshot = self.server.snapshot();
+        snapshot
+            .players
+            .iter_mut()
+            .find(|player| player.id == player_id)
+            .expect("player in snapshot")
+            .grounded = grounded;
+        self.server.apply_snapshot(&snapshot);
     }
 
     pub fn set_client_player_pos(&mut self, handle: ClientHandle, x: f32, y: f32) {
@@ -481,19 +514,23 @@ impl TestHarness {
 
     pub fn server_player_pos(&self, handle: ClientHandle) -> (f32, f32) {
         let player_id = self.player_id_for(handle);
-        if let Some(player) = self.server.players().get(&player_id) {
-            (player.pos.x, player.pos.y)
-        } else {
-            (0.0, 0.0)
-        }
+        self.server
+            .snapshot()
+            .players
+            .iter()
+            .find(|player| player.id == player_id)
+            .map(|player| (player.pos.x, player.pos.y))
+            .unwrap_or((0.0, 0.0))
     }
 
     pub fn server_player_coords(&self, handle: ClientHandle) -> (u8, u8) {
         let player_id = self.player_id_for(handle);
         self.server
-            .coords()
-            .get(&player_id)
-            .copied()
+            .snapshot()
+            .players
+            .iter()
+            .find(|player| player.id == player_id)
+            .map(|player| player.room)
             .unwrap_or((0, 0))
     }
 

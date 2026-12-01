@@ -68,13 +68,12 @@ const TASK3_DIVERGED_SOURCES: &[&str] = &["src/entities/player.rs", "src/entitie
 /// Box 3.8 moves the `e2e` imports that do not cross a `game`-typed API
 /// (`game::config`, `game::state_machine`, `game::fixed_timestep`,
 /// `game::room_graph::Direction`) to `simulation::…`, so `e2e` leaves this list.
-/// The remaining consumers keep the guard until Boxes 4.1/5.1/7.6 change their
-/// boundaries.
+/// Box 4.1 puts the server shim on `simulation::World`/`step`, so `server/*`
+/// leaves it too. The remaining consumers keep the guard until Boxes 5.1/7.6
+/// change their boundaries.
 const CONSUMER_TREES: &[&str] = &[
     "game/src",
     "game/tests",
-    "server/src",
-    "server/tests",
     "client/src",
     "protocol/src",
     "protocol/tests",

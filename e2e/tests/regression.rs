@@ -24,7 +24,10 @@ fn test_no_duplicate_join_request() {
     // The TestHarness doesn't expose server-received packets directly,
     // but we can check that only one player was spawned on the server.
     assert_eq!(
-        harness.server.players().len(),
+        // Box 4.1 (R6-M2): `players()` is deleted from the shim; the snapshot
+        // is the surviving read path (Box 6.5 keeps the same count on the
+        // adapter form `h.server.world().snapshot()`).
+        harness.server.snapshot().players.len(),
         1,
         "Server should have exactly Planner is fixing all 5 issues (session @Write Phase 2e plan). Pipeline:
 Stage	Status

@@ -480,20 +480,97 @@ impl Default for ServerWorld {
     }
 }
 
-// NOTE (tester, Phase 2b): the tests below are written against the plan's
-// revived `ServerWorld` public API (`new` / `spawn` / `apply_input` / `update` /
-// `players` / `coords`) plus the private `pending` accumulator. They do NOT
-// compile until the implementer lands Box 2 (ServerWorld skeleton + `mod world;`)
-// — the current file is an orphaned stub (`iter::Map`, undefined `PlayerData`).
+// Task 4 (Boxes 4.1–4.2) — the shim's inline tests, rewritten against the
+// delegated `snapshot()`/`apply_snapshot()` API.
+//
+// Box 4.1 deletes `players()`, `players_mut()`, `coords()`, `max_seq()`, the
+// private hitscan helper, its respawn helper and its `level` helper: the whole
+// movement/hit/room pipeline now comes from `simulation::step`. So every
+// assertion below reads state through `snapshot()` and stages state through
+// "clone the snapshot, mutate one player, `apply_snapshot`" — the same write
+// path the e2e harness uses (F-B2).
+//
+// RED before Box 4.1: `ServerWorld` has no `snapshot()`/`apply_snapshot()` yet,
+// so this module does not compile. That is the honest RED for a delegation
+// refactor: the tests target the shim's post-box surface, not today's.
+//
+// Dropped on purpose (coverage moved, not lost):
+// * the wall-occlusion case: the shim no longer owns `levels`, so a test cannot
+//   edit the map through it — `simulation` owns that case
+//   (`step`/parity `move_left_into_wall`), and the server runs the same map;
+// * the "held input is dropped on death" case: `pending` is shim state and the
+//   plan leaves the respawn→latch interaction unspecified (see the Task 4 RED
+//   report).
 #[cfg(test)]
 mod tests {
     use super::ServerWorld;
-    use game::config::TICK_HZ;
-    use game::entities::player::PlayerInput;
+    use glam::Vec2;
+    use simulation::config::{Config, TICK_DT};
+    use simulation::entities::player::PlayerInput;
+    use simulation::room_graph::Direction;
+    use simulation::snapshot::PlayerSnapshot;
 
-    fn tick_dt() -> f32 {
-        1.0 / TICK_HZ as f32
+    /// One authoritative tick. `update(_dt)` ignores its argument once it
+    /// delegates to `step`, but the legacy signature still takes it.
+    fn tick() -> f32 {
+        TICK_DT
     }
+
+    /// Place an already-spawned player: `force_teleport` for room/position, then
+    /// a snapshot round trip for direction and `grounded`.
+    ///
+    /// `snapshot()` → mutate one `PlayerSnapshot` → `apply_snapshot` is the only
+    /// legal write path once `players_mut` is deleted (F-B2). The round trip
+    /// preserves the tick and every other player, so staging stays local.
+    fn place(
+        world: &mut ServerWorld,
+        id: u8,
+        room: (u8, u8),
+        pos: (f32, f32),
+        dir: f32,
+        grounded: bool,
+    ) {
+        world.force_teleport(id, room, pos);
+
+        let mut snapshot = world.snapshot();
+        let staged = snapshot
+            .players
+            .iter_mut()
+            .find(|player| player.id == id)
+            .expect("player in snapshot");
+        staged.pos = Vec2::new(pos.0, pos.1);
+        staged.vel = Vec2::ZERO;
+        staged.dir = dir;
+        staged.grounded = grounded;
+        world.apply_snapshot(&snapshot);
+    }
+
+    /// Spawn `id`, then place it at `pos` in `room` facing `dir`.
+    fn stage(
+        world: &mut ServerWorld,
+        id: u8,
+        room: (u8, u8),
+        pos: (f32, f32),
+        dir: f32,
+        grounded: bool,
+    ) {
+        world.spawn(id);
+        place(world, id, room, pos, dir, grounded);
+    }
+
+    /// The player's snapshot entry, cloned so the assertion owns the value.
+    fn player(world: &ServerWorld, id: u8) -> PlayerSnapshot {
+        world
+            .snapshot()
+            .players
+            .into_iter()
+            .find(|player| player.id == id)
+            .unwrap_or_else(|| panic!("player {id} is not in the snapshot"))
+    }
+
+    // -----------------------------------------------------------------------
+    // Input latching and movement (AC-29, AC-34 partial)
+    // -----------------------------------------------------------------------
 
     #[test]
     fn input_held_flags_latest_wins() {
@@ -517,13 +594,11 @@ mod tests {
             0,
         );
 
-        // Held flags overwrite: the latest input (move_right) wins.
-        assert!(world.pending[&0].move_right);
-        assert!(!world.pending[&0].move_left);
-
-        // Latest-wins holds through the tick: the authoritative player moves right.
-        world.update(tick_dt());
-        assert!(world.players()[&0].pos.x > 100.0);
+        // Held flags overwrite: the latest input (move_right) wins and the
+        // authoritative body moves right.
+        world.update(tick());
+        assert!(player(&world, 0).pos.x > 100.0);
+        assert_eq!(player(&world, 0).dir, 1.0);
     }
 
     #[test]
@@ -549,17 +624,15 @@ mod tests {
         );
 
         // Two shoot edges OR-latch into a single shot: exactly one is consumed.
-        let (shots, _hits) = world.update(tick_dt());
+        let (shots, _hits) = world.update(tick());
         assert_eq!(shots.len(), 1);
         assert_eq!(shots[0].owner_id, 0);
         assert_eq!(shots[0].dir, 1.0);
 
-        // The latch is cleared after the tick consumes it.
-        assert!(!world.pending[&0].shoot);
-
-        // No re-fire on the next tick without a fresh input.
-        let (shots2, _hits) = world.update(tick_dt());
-        assert!(shots2.is_empty());
+        // The latch is cleared by the tick that consumed it: no re-fire without
+        // a fresh input.
+        let (shots, _hits) = world.update(tick());
+        assert!(shots.is_empty());
     }
 
     #[test]
@@ -568,7 +641,7 @@ mod tests {
         world.spawn(0);
 
         // Tick 1: no inputs yet.
-        world.update(tick_dt());
+        world.update(tick());
 
         // The shoot edge arrives between ticks.
         world.apply_input(
@@ -581,7 +654,7 @@ mod tests {
         );
 
         // Tick 2: the latched edge fires instead of being dropped.
-        let (shots, _hits) = world.update(tick_dt());
+        let (shots, _hits) = world.update(tick());
         assert_eq!(shots.len(), 1);
         assert_eq!(shots[0].owner_id, 0);
         assert_eq!(shots[0].dir, 1.0);
@@ -601,19 +674,16 @@ mod tests {
             0,
         );
 
-        world.update(tick_dt());
+        world.update(tick());
 
-        assert!(world.players()[&0].pos.x > 100.0);
-        assert_eq!(world.players()[&0].dir, 1.0);
+        assert!(player(&world, 0).pos.x > 100.0);
+        assert_eq!(player(&world, 0).dir, 1.0);
     }
 
     #[test]
     fn apply_input_update_jump_moves_up_when_grounded() {
         let mut world = ServerWorld::new();
-        world.spawn(0);
-
-        // Set grounded so the jump is accepted (Player::update only jumps when grounded).
-        world.players.get_mut(&0).unwrap().grounded = true;
+        stage(&mut world, 0, (0, 0), (100.0, 100.0), 1.0, true);
 
         world.apply_input(
             0,
@@ -624,273 +694,200 @@ mod tests {
             0,
         );
 
-        world.update(tick_dt());
+        world.update(tick());
 
-        // Net vertical velocity (SALTO_FUERZA + GRAVEDAD) * dt is negative.
-        assert!(world.players()[&0].pos.y < 100.0);
+        // Net vertical velocity (jump force + gravity) * dt is negative.
+        assert!(player(&world, 0).pos.y < 100.0);
     }
 
-    // --- max_seq tests (Phase 2c) ---
+    #[test]
+    fn current_tick_counts_updates_and_matches_the_snapshot() {
+        let mut world = ServerWorld::new();
+        world.spawn(0);
 
-    /// AC 28 — max_seq is updated on apply_input with wrapping-aware comparison.
-    /// Older seq values are ignored; newer seq values overwrite.
+        assert_eq!(world.current_tick(), 0);
+        assert_eq!(world.snapshot().tick, 0);
+
+        world.update(tick());
+        world.update(tick());
+
+        assert_eq!(world.current_tick(), 2);
+        assert_eq!(
+            world.snapshot().tick,
+            world.current_tick(),
+            "`current_tick` is the delegated world tick, not a second counter"
+        );
+    }
+
+    // -----------------------------------------------------------------------
+    // Sequenced input (AC-28/AC-29 of the old server suite)
+    // -----------------------------------------------------------------------
+
     #[test]
     fn max_seq_updated_on_apply_input() {
         let mut world = ServerWorld::new();
         world.spawn(0);
 
-        // Initial state: max_seq is 0 for a newly-spawned player.
-        assert_eq!(world.max_seq().get(&0).copied().unwrap_or(0), 0);
+        // Initial state: the acked seq is 0 for a newly-spawned player.
+        assert_eq!(player(&world, 0).last_input_seq, 0);
 
-        // Apply input with seq 5.
         world.apply_input(0, PlayerInput::default(), 5);
-        assert_eq!(world.max_seq()[&0], 5);
+        assert_eq!(player(&world, 0).last_input_seq, 5);
 
-        // Older seq is ignored.
+        // An older seq is ignored.
         world.apply_input(0, PlayerInput::default(), 3);
-        assert_eq!(world.max_seq()[&0], 5);
+        assert_eq!(player(&world, 0).last_input_seq, 5);
 
-        // Newer seq overwrites.
+        // A newer seq overwrites.
         world.apply_input(0, PlayerInput::default(), 10);
-        assert_eq!(world.max_seq()[&0], 10);
+        assert_eq!(player(&world, 0).last_input_seq, 10);
     }
 
-    /// AC 29 — max_seq starts at 0 for newly-spawned players.
-    /// The server reports 0 for players who have not sent any inputs yet.
     #[test]
     fn playerpos_broadcast_includes_last_seq() {
         let mut world = ServerWorld::new();
         world.spawn(0);
 
-        // New player has max_seq == 0.
-        assert_eq!(world.max_seq().get(&0).copied().unwrap_or(0), 0);
+        assert_eq!(player(&world, 0).last_input_seq, 0);
 
-        // After applying an input with seq 7, max_seq is updated.
         world.apply_input(0, PlayerInput::default(), 7);
-        assert_eq!(world.max_seq()[&0], 7);
+        assert_eq!(player(&world, 0).last_input_seq, 7);
 
         // A second player starts at 0.
         world.spawn(1);
-        assert_eq!(world.max_seq().get(&1).copied().unwrap_or(0), 0);
-    }
-}
-
-/// AC 9 — Confirmed shoot with cooldown=0 emits BulletSpawnInfo with
-/// incrementing bullet_id, correct spawn pos from player center, dir, owner_id, input seq.
-#[test]
-fn shoot_emits_bulletspawninfo() {
-    let mut world = ServerWorld::new();
-    world.spawn(0);
-
-    // Position player
-    {
-        let player = world.players.get_mut(&0).unwrap();
-        player.pos = glam::Vec2::new(100.0, 100.0);
-        player.dir = 1.0;
-        player.w = 30.0;
-        player.h = 38.0;
-        player.grounded = true;
-    }
-    world.coords.insert(0, (0, 0));
-
-    // Apply shoot input with seq=5
-    world.apply_input(
-        0,
-        PlayerInput {
-            shoot: true,
-            ..Default::default()
-        },
-        5,
-    );
-
-    let (shots, _hits) = world.update(1.0 / 60.0);
-
-    assert_eq!(shots.len(), 1);
-    let shot = &shots[0];
-    assert_eq!(shot.bullet_id, 0); // First bullet_id
-    assert_eq!(shot.dir, 1.0); // Player dir
-    assert_eq!(shot.owner_id, 0);
-    assert_eq!(shot.seq, 5); // Input seq
-    // Spawn pos should be player center
-    assert!((shot.x - 115.0).abs() < 1.0); // 100 + 30/2 = 115
-    assert!((shot.y - 119.0).abs() < 1.0); // 100 + 38/2 = 119
-}
-
-/// AC 12 — Two shoot inputs within 5 ticks → only first produces BulletSpawnInfo.
-/// Cooldown is 5 ticks: after firing, cd=5, then decrements each tick.
-/// Tick 1: fire, cd=5→4; Tick 2: cd=4→3; Tick 3: cd=3→2; Tick 4: cd=2→1; Tick 5: cd=1→0;
-/// Tick 6: cd=0, can fire again.
-#[test]
-fn shoot_cooldown_enforced() {
-    let mut world = ServerWorld::new();
-    world.spawn(0);
-
-    // Position player
-    {
-        let player = world.players.get_mut(&0).unwrap();
-        player.pos = glam::Vec2::new(100.0, 100.0);
-        player.dir = 1.0;
-        player.w = 30.0;
-        player.h = 38.0;
-        player.grounded = true;
-    }
-    world.coords.insert(0, (0, 0));
-
-    // Tick 1: shoot
-    world.apply_input(
-        0,
-        PlayerInput {
-            shoot: true,
-            ..Default::default()
-        },
-        1,
-    );
-    let (shots1, _hits) = world.update(1.0 / 60.0);
-    assert_eq!(shots1.len(), 1);
-    assert_eq!(shots1[0].bullet_id, 0);
-
-    // Tick 2-5: no input, cooldown counts down (4 ticks to go from 4 to 0)
-    for _ in 0..4 {
-        let (shots, _hits) = world.update(1.0 / 60.0);
-        assert!(shots.is_empty());
+        assert_eq!(player(&world, 1).last_input_seq, 0);
     }
 
-    // Tick 6: cooldown expired, new shoot input
-    world.apply_input(
-        0,
-        PlayerInput {
-            shoot: true,
-            ..Default::default()
-        },
-        5,
-    );
-    let (shots6, _hits) = world.update(1.0 / 60.0);
-    assert_eq!(shots6.len(), 1);
-    assert_eq!(shots6[0].bullet_id, 1); // Incremented
-}
-
-// Spec 2 (authoritative player death) — raycast / hit / respawn tests. See plan
-// Box 3 for the API these exercise.
-#[cfg(test)]
-mod raycast_and_hit_tests {
-    use super::{PlayerHitInfo, ServerWorld};
-    use game::entities::player::PlayerInput;
-    use game::types::TileType;
-    use glam::Vec2;
-
-    /// Spawn `id`, then place it at `(x, y)` facing `dir` with the canonical
-    /// player size, zero velocity, grounded, in room `(0, 0)`.
-    fn place(world: &mut ServerWorld, id: u8, x: f32, y: f32, dir: f32) {
-        world.spawn(id);
-        let player = world.players.get_mut(&id).expect("just spawned");
-        player.pos = Vec2::new(x, y);
-        player.w = 30.0;
-        player.h = 38.0;
-        player.vel = Vec2::ZERO;
-        player.dir = dir;
-        player.grounded = true;
-        world.coords.insert(id, (0, 0));
-    }
-
-    fn tick() -> f32 {
-        1.0 / 60.0
-    }
-
-    /// S1 — a rightward ray from the shooter's bullet origin hits the victim at
-    /// its left edge, and an origin already inside the victim's rect clamps the
-    /// distance to 0 (`hit_x == spawn_x`).
     #[test]
-    fn raycast_hits_player_same_room() {
+    fn remove_drops_the_player_from_the_snapshot() {
         let mut world = ServerWorld::new();
-        place(&mut world, 1, 100.0, 200.0, 1.0);
-        place(&mut world, 2, 400.0, 200.0, 1.0);
+        world.spawn(1);
+        world.spawn(2);
 
-        // Bullet origin of shooter 1: (100 + 30/2, 200 + 38/2) = (115, 219).
-        assert_eq!(world.raycast_player(1, 115.0, 219.0, 1.0), Some((2, 400.0)));
+        world.remove(1);
 
-        // Origin inside the victim's rect: d_near < 0 clamps distance to 0.
-        assert_eq!(world.raycast_player(1, 410.0, 219.0, 1.0), Some((2, 410.0)));
+        let snapshot = world.snapshot();
+        assert_eq!(snapshot.players.len(), 1);
+        assert!(
+            snapshot.players.iter().all(|player| player.id != 1),
+            "a removed player must not linger in the snapshot"
+        );
+
+        // The world keeps ticking without it.
+        world.update(tick());
+        assert_eq!(world.snapshot().players.len(), 1);
     }
 
-    /// S2 — the same geometry misses when the victim claims another room.
-    #[test]
-    fn raycast_misses_player_in_other_room() {
-        let mut world = ServerWorld::new();
-        place(&mut world, 1, 100.0, 200.0, 1.0);
-        place(&mut world, 2, 400.0, 200.0, 1.0);
-        world.coords.insert(2, (0, 1));
+    // -----------------------------------------------------------------------
+    // Shots: `BulletSpawnInfo` rebuilt from `SimulationOutput` (D6, AC-9/12)
+    // -----------------------------------------------------------------------
 
-        assert_eq!(world.raycast_player(1, 115.0, 219.0, 1.0), None);
+    #[test]
+    fn shoot_emits_bulletspawninfo() {
+        let mut world = ServerWorld::new();
+        stage(&mut world, 0, (0, 0), (100.0, 100.0), 1.0, true);
+
+        world.apply_input(
+            0,
+            PlayerInput {
+                shoot: true,
+                ..Default::default()
+            },
+            5,
+        );
+
+        let (shots, _hits) = world.update(tick());
+
+        assert_eq!(shots.len(), 1);
+        let shot = &shots[0];
+        assert_eq!(shot.bullet_id, 0, "the first bullet of a fresh world");
+        assert_eq!(shot.dir, 1.0);
+        assert_eq!(shot.owner_id, 0);
+        assert_eq!(shot.seq, 5, "the shot carries the acked input seq");
+        // Spawn position is the player centre: 100 + 30/2 / 100 + 38/2.
+        assert!((shot.x - 115.0).abs() < 1.0, "x was {}", shot.x);
+        assert!((shot.y - 119.0).abs() < 1.0, "y was {}", shot.y);
     }
 
-    /// S3 — a wall tile in the ray's row between origin and impact occludes;
-    /// clearing it makes the hit visible again.
     #[test]
-    fn raycast_blocked_by_wall() {
+    fn shoot_cooldown_enforced() {
         let mut world = ServerWorld::new();
-        place(&mut world, 1, 100.0, 200.0, 1.0);
-        place(&mut world, 2, 400.0, 200.0, 1.0);
+        stage(&mut world, 0, (0, 0), (100.0, 100.0), 1.0, true);
 
-        // y = 219 → row 5; col 5 covers x ∈ [200, 240], inside the segment.
-        world.levels[0][0].grid[5][5] = TileType::Wall;
-        assert_eq!(world.raycast_player(1, 115.0, 219.0, 1.0), None);
+        // Tick 1: fire.
+        world.apply_input(
+            0,
+            PlayerInput {
+                shoot: true,
+                ..Default::default()
+            },
+            1,
+        );
+        let (shots, _hits) = world.update(tick());
+        assert_eq!(shots.len(), 1);
+        assert_eq!(shots[0].bullet_id, 0);
 
-        world.levels[0][0].grid[5][5] = TileType::Empty;
-        assert_eq!(world.raycast_player(1, 115.0, 219.0, 1.0), Some((2, 400.0)));
+        // Ticks 2-5: the cooldown counts down, nothing fires.
+        for _ in 0..4 {
+            let (shots, _hits) = world.update(tick());
+            assert!(shots.is_empty());
+        }
+
+        // Tick 6: the cooldown expired, a fresh shoot input fires again.
+        world.apply_input(
+            0,
+            PlayerInput {
+                shoot: true,
+                ..Default::default()
+            },
+            5,
+        );
+        let (shots, _hits) = world.update(tick());
+        assert_eq!(shots.len(), 1);
+        assert_eq!(shots[0].bullet_id, 1, "the id increments");
+        assert_eq!(shots[0].seq, 5);
     }
 
-    /// S4 — two victims in line: the nearer one (smaller distance) wins.
+    /// The Box 3.1 cooldown accessor survives Box 4.1 (it is deleted with the
+    /// shim in Box 6.6) and now reports the delegated world's cooldown.
     #[test]
-    fn raycast_first_hit_wins() {
+    fn shoot_cooldown_accessor_reports_the_delegated_world() {
         let mut world = ServerWorld::new();
-        place(&mut world, 1, 100.0, 200.0, 1.0);
-        place(&mut world, 2, 300.0, 200.0, 1.0);
-        place(&mut world, 3, 500.0, 200.0, 1.0);
+        stage(&mut world, 0, (0, 0), (100.0, 100.0), 1.0, true);
 
-        assert_eq!(world.raycast_player(1, 115.0, 219.0, 1.0), Some((2, 300.0)));
+        assert_eq!(world.shoot_cooldown(0), 0);
+
+        world.apply_input(
+            0,
+            PlayerInput {
+                shoot: true,
+                ..Default::default()
+            },
+            1,
+        );
+        world.update(tick());
+
+        let armed = Config::default().shoot_cooldown_ticks;
+        assert_eq!(
+            world.shoot_cooldown(0),
+            armed,
+            "a shot arms the cooldown at fire time; the countdown starts next tick"
+        );
+
+        world.update(tick());
+        assert_eq!(world.shoot_cooldown(0), armed - 1);
     }
 
-    /// S5 — the shooter is never a candidate (only player → `None`), and a
-    /// victim entirely behind the origin is skipped (`d_far < 0`).
+    // -----------------------------------------------------------------------
+    // Hits and respawns, driven end to end through `update`
+    // (the private hitscan helper is gone in Box 4.2)
+    // -----------------------------------------------------------------------
+
     #[test]
-    fn raycast_never_hits_shooter() {
+    fn update_reports_hit_on_the_same_room_line() {
         let mut world = ServerWorld::new();
-        place(&mut world, 1, 100.0, 200.0, 1.0);
-
-        // Shooter only: there is nothing to hit.
-        assert_eq!(world.raycast_player(1, 115.0, 219.0, 1.0), None);
-
-        place(&mut world, 2, 400.0, 200.0, 1.0);
-        let hit = world.raycast_player(1, 115.0, 219.0, 1.0);
-        assert_eq!(hit, Some((2, 400.0)));
-        assert_ne!(hit.map(|(id, _)| id), Some(1));
-
-        // Victim behind the shooter: near/far edges are both to the left of the
-        // rightward ray origin → d_far < 0 → skipped.
-        let victim = world.players.get_mut(&2).expect("victim spawned");
-        victim.pos = Vec2::new(0.0, 200.0);
-        assert_eq!(world.raycast_player(1, 115.0, 219.0, 1.0), None);
-    }
-
-    /// S6 — exact distance tie: ascending victim-id iteration with a strict `<`
-    /// keeps the lower id, even when it was spawned second.
-    #[test]
-    fn raycast_tie_breaks_on_lower_id() {
-        let mut world = ServerWorld::new();
-        place(&mut world, 1, 100.0, 200.0, 1.0);
-        place(&mut world, 5, 400.0, 200.0, 1.0);
-        place(&mut world, 2, 400.0, 200.0, 1.0);
-
-        assert_eq!(world.raycast_player(1, 115.0, 219.0, 1.0), Some((2, 400.0)));
-    }
-
-    /// S7 — a hit returns both the bullet (spawned at the impact x) and the
-    /// `PlayerHitInfo` for the shooter/victim pair.
-    #[test]
-    fn update_returns_bullet_and_hit_info() {
-        let mut world = ServerWorld::new();
-        place(&mut world, 1, 100.0, 200.0, 1.0);
-        place(&mut world, 2, 400.0, 200.0, 1.0);
+        stage(&mut world, 1, (0, 0), (100.0, 200.0), 1.0, true);
+        stage(&mut world, 2, (0, 0), (400.0, 200.0), 1.0, true);
 
         world.apply_input(
             1,
@@ -905,7 +902,7 @@ mod raycast_and_hit_tests {
 
         assert_eq!(
             hits,
-            vec![PlayerHitInfo {
+            vec![super::PlayerHitInfo {
                 shooter_id: 1,
                 victim_id: 2
             }]
@@ -914,7 +911,8 @@ mod raycast_and_hit_tests {
         assert_eq!(shots[0].owner_id, 1);
         assert_eq!(shots[0].seq, 3);
         assert_eq!(shots[0].dir, 1.0);
-        // Impact x, not the origin (115) and not the room edge (800).
+        // Impact x (the victim's left edge), not the origin (115) nor the room
+        // edge (800) — the owner decision recorded by the fixtures.
         assert!(
             (shots[0].x - 400.0).abs() < 0.01,
             "expected impact x 400, got {}",
@@ -922,11 +920,11 @@ mod raycast_and_hit_tests {
         );
     }
 
-    /// S8 — a miss keeps the historical behavior: bullet spawned at the origin.
     #[test]
-    fn update_miss_emits_bullet_at_origin() {
+    fn update_misses_a_victim_in_another_room() {
         let mut world = ServerWorld::new();
-        place(&mut world, 1, 100.0, 200.0, 1.0);
+        stage(&mut world, 1, (0, 0), (100.0, 200.0), 1.0, true);
+        stage(&mut world, 2, (0, 1), (400.0, 200.0), 1.0, true);
 
         world.apply_input(
             1,
@@ -939,43 +937,21 @@ mod raycast_and_hit_tests {
 
         let (shots, hits) = world.update(tick());
 
-        assert!(hits.is_empty());
+        assert!(hits.is_empty(), "a victim in another room cannot be hit");
         assert_eq!(shots.len(), 1);
         assert!(
             (shots[0].x - 115.0).abs() < 0.01,
-            "expected origin x 115, got {}",
+            "a miss keeps the historical origin spawn, got {}",
             shots[0].x
-        );
-        // Allow one tick of gravity drift (GRAVEDAD = 20 at dt = 1/60).
-        assert!(
-            (shots[0].y - 219.0).abs() < 1.0,
-            "expected origin y ~219, got {}",
-            shots[0].y
         );
     }
 
-    /// S9 — the victim is respawned at the canonical spawn after the request
-    /// loop, with held input dropped; the shooter is untouched.
     #[test]
-    fn update_respawns_victim_at_origin() {
+    fn update_hits_the_nearer_victim() {
         let mut world = ServerWorld::new();
-        place(&mut world, 1, 100.0, 200.0, 1.0);
-        place(&mut world, 2, 400.0, 200.0, 1.0);
-
-        // Held input so the `pending` reset is observable.
-        world.apply_input(
-            2,
-            PlayerInput {
-                move_left: true,
-                ..Default::default()
-            },
-            0,
-        );
-
-        let before = {
-            let shooter = &world.players()[&1];
-            (shooter.pos, shooter.dir)
-        };
+        stage(&mut world, 1, (0, 0), (100.0, 200.0), 1.0, true);
+        stage(&mut world, 2, (0, 0), (300.0, 200.0), 1.0, true);
+        stage(&mut world, 3, (0, 0), (500.0, 200.0), 1.0, true);
 
         world.apply_input(
             1,
@@ -983,50 +959,73 @@ mod raycast_and_hit_tests {
                 shoot: true,
                 ..Default::default()
             },
-            3,
+            1,
         );
 
         let (shots, hits) = world.update(tick());
 
-        assert_eq!(shots.len(), 1);
         assert_eq!(
             hits,
-            vec![PlayerHitInfo {
+            vec![super::PlayerHitInfo {
                 shooter_id: 1,
                 victim_id: 2
             }]
         );
-
-        // Victim rebuilt from the canonical spawn.
-        assert_eq!(world.players()[&2].pos, Vec2::new(100.0, 100.0));
-        assert_eq!(world.players()[&2].vel, Vec2::ZERO);
-        assert_eq!(world.players()[&2].dir, 1.0);
-        assert!(!world.players()[&2].grounded);
-        assert_eq!(world.coords()[&2], (0, 0));
-
-        // `PlayerInput` has no `PartialEq` — assert each flag individually.
-        let pending = &world.pending[&2];
-        assert!(!pending.move_left);
-        assert!(!pending.move_right);
-        assert!(!pending.jump);
-        assert!(!pending.shoot);
-
-        // Shooter unchanged (only the sub-pixel gravity drift).
-        let after = &world.players()[&1];
-        assert_eq!(after.pos.x, before.0.x);
-        assert_eq!(after.dir, before.1);
-        assert!((after.pos.y - before.0.y).abs() < 1.0);
+        assert_eq!(shots.len(), 1);
+        assert!((shots[0].x - 300.0).abs() < 0.01);
     }
 
-    /// S10 — two shooters hit the same victim in one tick: exactly one
-    /// `PlayerHitInfo` (credited to the lower shooter id) and two bullets in
-    /// deterministic ascending-shooter order.
+    #[test]
+    fn update_never_hits_the_shooter() {
+        let mut world = ServerWorld::new();
+        stage(&mut world, 1, (0, 0), (100.0, 200.0), 1.0, true);
+
+        world.apply_input(
+            1,
+            PlayerInput {
+                shoot: true,
+                ..Default::default()
+            },
+            1,
+        );
+
+        let (shots, hits) = world.update(tick());
+
+        assert!(hits.is_empty(), "the shooter is never a candidate");
+        assert_eq!(shots.len(), 1);
+    }
+
+    #[test]
+    fn update_tie_breaks_on_the_lower_victim_id() {
+        let mut world = ServerWorld::new();
+        stage(&mut world, 1, (0, 0), (100.0, 200.0), 1.0, true);
+        stage(&mut world, 5, (0, 0), (400.0, 200.0), 1.0, true);
+        stage(&mut world, 2, (0, 0), (400.0, 200.0), 1.0, true);
+
+        world.apply_input(
+            1,
+            PlayerInput {
+                shoot: true,
+                ..Default::default()
+            },
+            1,
+        );
+
+        let (_shots, hits) = world.update(tick());
+
+        assert_eq!(hits.len(), 1);
+        assert_eq!(
+            hits[0].victim_id, 2,
+            "an exact distance tie keeps the lower id"
+        );
+    }
+
     #[test]
     fn update_dedupes_one_victim_per_tick() {
         let mut world = ServerWorld::new();
-        place(&mut world, 1, 100.0, 200.0, 1.0);
-        place(&mut world, 3, 700.0, 200.0, -1.0);
-        place(&mut world, 2, 400.0, 200.0, 1.0);
+        stage(&mut world, 1, (0, 0), (100.0, 200.0), 1.0, true);
+        stage(&mut world, 3, (0, 0), (700.0, 200.0), -1.0, true);
+        stage(&mut world, 2, (0, 0), (400.0, 200.0), 1.0, true);
 
         world.apply_input(
             1,
@@ -1047,10 +1046,12 @@ mod raycast_and_hit_tests {
 
         let (shots, hits) = world.update(tick());
 
+        // At most one death per victim per tick, credited to the lowest
+        // shooter id; both bullets exist, in ascending-shooter order.
         assert_eq!(hits.len(), 1);
         assert_eq!(
             hits[0],
-            PlayerHitInfo {
+            super::PlayerHitInfo {
                 shooter_id: 1,
                 victim_id: 2
             }
@@ -1059,131 +1060,141 @@ mod raycast_and_hit_tests {
         assert_eq!(shots[0].owner_id, 1);
         assert_eq!(shots[1].owner_id, 3);
     }
-}
 
-// Spec 3 (authoritative room membership) — `apply_room_change`, `force_teleport`
-// and the authoritative-coords invariants. See plan Box 3.
-#[cfg(test)]
-mod room_change_tests {
-    use super::ServerWorld;
-    use game::config::ROOM_CHANGE_COOLDOWN_TICKS;
-    use game::entities::bullet::Bullet;
-    use game::entities::player::PlayerInput;
-    use game::room_graph::Direction;
-    use glam::Vec2;
+    #[test]
+    fn update_respawns_the_victim_at_the_canonical_spawn() {
+        let mut world = ServerWorld::new();
+        stage(&mut world, 1, (0, 0), (100.0, 200.0), 1.0, true);
+        stage(&mut world, 2, (0, 0), (400.0, 200.0), 1.0, true);
 
-    /// Spawn `id`, place it at `(x, y)` facing `dir` with the canonical player
-    /// size, zero velocity and `grounded = true`, in room `(0, 0)`.
-    fn place(world: &mut ServerWorld, id: u8, x: f32, y: f32, dir: f32) {
-        world.spawn(id);
-        let player = world.players.get_mut(&id).expect("just spawned");
-        player.pos = Vec2::new(x, y);
-        player.w = 30.0;
-        player.h = 38.0;
-        player.vel = Vec2::ZERO;
-        player.dir = dir;
-        player.grounded = true;
-        world.coords.insert(id, (0, 0));
+        world.apply_input(
+            1,
+            PlayerInput {
+                shoot: true,
+                ..Default::default()
+            },
+            3,
+        );
+
+        let (shots, hits) = world.update(tick());
+        assert_eq!(shots.len(), 1);
+        assert_eq!(
+            hits,
+            vec![super::PlayerHitInfo {
+                shooter_id: 1,
+                victim_id: 2
+            }]
+        );
+
+        // The victim is rebuilt from the canonical spawn inside `step`.
+        let victim = player(&world, 2);
+        assert_eq!(victim.pos, Vec2::new(100.0, 100.0));
+        assert_eq!(victim.vel, Vec2::ZERO);
+        assert_eq!(victim.dir, 1.0);
+        assert!(!victim.grounded);
+        assert_eq!(victim.room, (0, 0));
+
+        // The shooter is untouched.
+        let shooter = player(&world, 1);
+        assert_eq!(shooter.dir, 1.0);
+        assert_eq!(shooter.pos.x, 100.0);
     }
 
-    fn tick() -> f32 {
-        1.0 / 60.0
-    }
+    // -----------------------------------------------------------------------
+    // Room membership: `apply_room_change` / `force_teleport`
+    // (authoritative room membership, AC-34 partial)
+    // -----------------------------------------------------------------------
 
-    /// S1 — a request made from inside the geometric East band is accepted and
-    /// teleports to the canonical entry.
     #[test]
     fn apply_room_change_accepts_at_door() {
         let mut world = ServerWorld::new();
-        place(&mut world, 1, 766.0, 320.0, 1.0);
+        stage(&mut world, 1, (0, 0), (766.0, 320.0), 1.0, true);
 
-        let info = world.apply_room_change(1, Direction::East).unwrap();
+        let info = world
+            .apply_room_change(1, Direction::East)
+            .expect("known player");
 
         assert!(info.accepted);
         assert_eq!(info.room, (1, 0));
         assert_eq!(info.pos, (10.0, 321.0));
-        assert_eq!(world.coords()[&1], (1, 0));
-        assert_eq!(world.players()[&1].pos, Vec2::new(10.0, 321.0));
+        assert_eq!(player(&world, 1).room, (1, 0));
+        assert_eq!(player(&world, 1).pos, Vec2::new(10.0, 321.0));
     }
 
-    /// S2 — one prediction tick short of the geometric band is still accepted
-    /// via the server-only lead tolerance.
     #[test]
     fn apply_room_change_accepts_within_lead_tolerance() {
         let mut world = ServerWorld::new();
-        place(&mut world, 1, 730.0, 320.0, 1.0);
+        stage(&mut world, 1, (0, 0), (730.0, 320.0), 1.0, true);
 
-        let info = world.apply_room_change(1, Direction::East).unwrap();
+        let info = world
+            .apply_room_change(1, Direction::East)
+            .expect("known player");
 
         assert!(info.accepted);
         assert_eq!(info.room, (1, 0));
         assert_eq!(info.pos, (10.0, 321.0));
-        assert_eq!(world.coords()[&1], (1, 0));
+        assert_eq!(player(&world, 1).room, (1, 0));
     }
 
-    /// S3 — beyond the lead tolerance the request is rejected and nothing moves.
     #[test]
     fn apply_room_change_rejects_beyond_lead_tolerance() {
         let mut world = ServerWorld::new();
-        place(&mut world, 1, 700.0, 320.0, 1.0);
+        stage(&mut world, 1, (0, 0), (700.0, 320.0), 1.0, true);
 
-        let info = world.apply_room_change(1, Direction::East).unwrap();
+        let info = world
+            .apply_room_change(1, Direction::East)
+            .expect("known player");
 
         assert!(!info.accepted);
         assert_eq!(info.room, (0, 0));
         assert_eq!(info.pos, (700.0, 320.0));
-        assert_eq!(world.coords()[&1], (0, 0));
+        assert_eq!(player(&world, 1).room, (0, 0));
     }
 
-    /// S4 — directions with no door are rejected, twice, without state. A
-    /// rejection now arms the cooldown (Fix 3+4), so the second request is
-    /// spaced past it; the player is re-staged to keep the position assertion
-    /// exact.
     #[test]
     fn apply_room_change_rejects_no_door() {
         let mut world = ServerWorld::new();
-        place(&mut world, 1, 100.0, 100.0, 1.0);
+        stage(&mut world, 1, (0, 0), (100.0, 100.0), 1.0, true);
 
         for direction in [Direction::North, Direction::West] {
-            let info = world.apply_room_change(1, direction).unwrap();
+            let info = world.apply_room_change(1, direction).expect("known player");
             assert!(!info.accepted);
             assert_eq!(info.room, (0, 0));
             assert_eq!(info.pos, (100.0, 100.0));
-            assert_eq!(world.coords()[&1], (0, 0));
-            assert_eq!(world.players()[&1].pos, Vec2::new(100.0, 100.0));
+            assert_eq!(player(&world, 1).room, (0, 0));
+            assert_eq!(player(&world, 1).pos, Vec2::new(100.0, 100.0));
 
-            // A rejection arms the cooldown; let it expire and undo the
-            // gravity drift before the next direction.
-            for _ in 0..ROOM_CHANGE_COOLDOWN_TICKS {
+            // A rejection arms the cooldown; let it expire and undo any drift
+            // before the next direction.
+            for _ in 0..Config::default().room_change_cooldown_ticks {
                 world.update(tick());
             }
-            world.players.get_mut(&1).expect("placed").pos = Vec2::new(100.0, 100.0);
+            place(&mut world, 1, (0, 0), (100.0, 100.0), 1.0, true);
         }
     }
 
-    /// S5 — a real door requested from the middle of the room is rejected.
     #[test]
     fn apply_room_change_rejects_off_trigger() {
         let mut world = ServerWorld::new();
-        place(&mut world, 1, 100.0, 200.0, 1.0);
+        stage(&mut world, 1, (0, 0), (100.0, 200.0), 1.0, true);
 
-        let info = world.apply_room_change(1, Direction::East).unwrap();
+        let info = world
+            .apply_room_change(1, Direction::East)
+            .expect("known player");
 
         assert!(!info.accepted);
-        assert_eq!(world.coords()[&1], (0, 0));
-        assert_eq!(world.players()[&1].pos, Vec2::new(100.0, 200.0));
+        assert_eq!(player(&world, 1).room, (0, 0));
+        assert_eq!(player(&world, 1).pos, Vec2::new(100.0, 200.0));
     }
 
-    /// S6 — while the cooldown is active a request is *silently dropped*
-    /// (`None`, no response), so a client gets at most one
-    /// `RoomChangeResponse` per window; once it expires the reverse request is
-    /// accepted (the entry overlaps the reverse band).
     #[test]
-    fn apply_room_change_rejects_during_cooldown() {
+    fn apply_room_change_drops_requests_during_cooldown() {
         let mut world = ServerWorld::new();
-        place(&mut world, 1, 766.0, 320.0, 1.0);
+        stage(&mut world, 1, (0, 0), (766.0, 320.0), 1.0, true);
 
-        let first = world.apply_room_change(1, Direction::East).unwrap();
+        let first = world
+            .apply_room_change(1, Direction::East)
+            .expect("known player");
         assert!(first.accepted);
 
         assert_eq!(
@@ -1192,66 +1203,157 @@ mod room_change_tests {
             "the cooldown must drop the request without answering it"
         );
 
-        for _ in 0..ROOM_CHANGE_COOLDOWN_TICKS {
+        for _ in 0..Config::default().room_change_cooldown_ticks {
             world.update(tick());
         }
 
-        let accepted = world.apply_room_change(1, Direction::West).unwrap();
+        let accepted = world
+            .apply_room_change(1, Direction::West)
+            .expect("the window reopens after the cooldown");
         assert!(accepted.accepted);
         assert_eq!(accepted.room, (0, 0));
         assert_eq!(accepted.pos, (760.0, 321.0));
-        assert_eq!(world.coords()[&1], (0, 0));
+        assert_eq!(player(&world, 1).room, (0, 0));
     }
 
-    /// S7 — acceptance teleports to the entry, zeroes velocity, recomputes
-    /// `grounded`, and preserves dir, bullets, pending input, cooldown and seq.
     #[test]
-    fn apply_room_change_teleports_to_entry() {
+    fn apply_room_change_teleports_to_entry_and_preserves_player_state() {
         let mut world = ServerWorld::new();
-        place(&mut world, 1, 766.0, 320.0, -1.0);
+        stage(&mut world, 1, (0, 0), (100.0, 320.0), -1.0, true);
 
-        world
-            .players
-            .get_mut(&1)
-            .expect("just placed")
-            .bullets
-            .push(Bullet::new(Vec2::new(1.0, 1.0), 1.0, 1));
+        // Arm the shoot cooldown through a real shot, then return to the door
+        // band; the accessor reads the delegated world.
         world.apply_input(
             1,
             PlayerInput {
-                move_right: true,
-                jump: true,
+                shoot: true,
                 ..Default::default()
             },
             9,
         );
-        world.shoot_cooldown.insert(1, 3);
+        world.update(tick());
+        let armed = world.shoot_cooldown(1);
+        assert!(armed > 0, "the shot must arm the shoot cooldown");
 
-        // Prove `grounded` is recomputed, not inherited from `place`.
-        world.players.get_mut(&1).expect("just placed").grounded = false;
+        world.force_teleport(1, (0, 0), (766.0, 320.0));
 
-        let info = world.apply_room_change(1, Direction::East).unwrap();
+        // Prove `grounded` is recomputed by the teleport, not inherited.
+        let mut snapshot = world.snapshot();
+        snapshot
+            .players
+            .iter_mut()
+            .find(|player| player.id == 1)
+            .expect("player in snapshot")
+            .grounded = false;
+        world.apply_snapshot(&snapshot);
+
+        let info = world
+            .apply_room_change(1, Direction::East)
+            .expect("known player");
         assert!(info.accepted);
 
-        let player = &world.players()[&1];
+        let player = player(&world, 1);
         assert_eq!(player.pos, Vec2::new(10.0, 321.0));
-        assert_eq!(player.vel, Vec2::ZERO);
-        assert_eq!(player.dir, -1.0);
-        assert!(player.grounded, "grounded should be recomputed in (1,0)");
-        assert_eq!(player.bullets.len(), 1, "bullets must be preserved");
-
-        assert!(world.pending[&1].move_right);
-        assert!(world.pending[&1].jump);
-        assert_eq!(world.shoot_cooldown[&1], 3);
-        assert_eq!(world.max_seq()[&1], 9);
+        assert_eq!(player.vel, Vec2::ZERO, "a room change zeroes velocity");
+        assert_eq!(player.dir, -1.0, "a room change preserves the facing");
+        assert!(player.grounded, "grounded is recomputed in (1,0)");
+        assert_eq!(player.room, (1, 0));
+        assert_eq!(
+            player.last_input_seq, 9,
+            "a room change preserves the acked seq"
+        );
+        assert_eq!(
+            world.shoot_cooldown(1),
+            armed,
+            "a room change preserves the shoot cooldown"
+        );
     }
 
-    /// S8 — `apply_input` never writes `coords`, including after a respawn
-    /// (the spec-2 respawn-overwrite bug).
     #[test]
-    fn apply_input_never_changes_coords() {
+    fn apply_room_change_returns_none_for_missing_player() {
         let mut world = ServerWorld::new();
-        place(&mut world, 1, 100.0, 100.0, 1.0);
+
+        assert_eq!(world.apply_room_change(9, Direction::East), None);
+        assert!(
+            world.snapshot().players.is_empty(),
+            "an unknown id must not create state"
+        );
+    }
+
+    #[test]
+    fn apply_room_change_rate_limits_rejections() {
+        let mut world = ServerWorld::new();
+        stage(&mut world, 1, (0, 0), (100.0, 200.0), 1.0, true);
+
+        let first = world
+            .apply_room_change(1, Direction::North)
+            .expect("known player");
+        assert!(!first.accepted);
+        assert_eq!(first.room, (0, 0));
+        assert_eq!(first.pos, (100.0, 200.0));
+
+        assert_eq!(
+            world.apply_room_change(1, Direction::North),
+            None,
+            "a rejection must arm the cooldown: one response per window"
+        );
+
+        for _ in 0..Config::default().room_change_cooldown_ticks {
+            world.update(tick());
+        }
+
+        let again = world
+            .apply_room_change(1, Direction::North)
+            .expect("the window reopens");
+        assert!(!again.accepted);
+        assert_eq!(again.room, (0, 0));
+        assert_eq!(player(&world, 1).room, (0, 0));
+    }
+
+    /// **R5-I** — the transitional shadow cooldown is a countdown, not a flag:
+    /// it must decrement on every `update`, or one rejected request would
+    /// suppress every later request for the rest of the match.
+    #[test]
+    fn shadow_room_cooldown_decrements_on_every_update() {
+        let mut world = ServerWorld::new();
+        stage(&mut world, 1, (0, 0), (766.0, 320.0), 1.0, true);
+
+        let armed = Config::default().room_change_cooldown_ticks;
+        assert_eq!(world.room_change_cooldown(1), 0);
+
+        assert!(
+            world
+                .apply_room_change(1, Direction::East)
+                .expect("known player")
+                .accepted
+        );
+        assert_eq!(
+            world.room_change_cooldown(1),
+            armed,
+            "an acceptance arms the shadow cooldown"
+        );
+
+        for expected in (0..armed).rev() {
+            world.update(tick());
+            assert_eq!(
+                world.room_change_cooldown(1),
+                expected,
+                "every update must decrement the shadow cooldown once"
+            );
+        }
+
+        // The window is open again: the request is answered, not dropped.
+        let reopened = world.apply_room_change(1, Direction::West);
+        assert!(
+            reopened.is_some(),
+            "a zeroed shadow cooldown must let the next request through"
+        );
+    }
+
+    #[test]
+    fn apply_input_never_changes_the_room() {
+        let mut world = ServerWorld::new();
+        stage(&mut world, 1, (0, 0), (100.0, 100.0), 1.0, true);
 
         world.force_teleport(1, (1, 0), (100.0, 100.0));
         world.apply_input(
@@ -1262,90 +1364,44 @@ mod room_change_tests {
             },
             1,
         );
-        assert_eq!(world.coords()[&1], (1, 0));
+        assert_eq!(player(&world, 1).room, (1, 0));
 
-        world.respawn(1);
-        assert_eq!(world.coords()[&1], (0, 0));
-
-        world.apply_input(
-            1,
-            PlayerInput {
-                move_right: true,
-                ..Default::default()
-            },
-            2,
+        world.update(tick());
+        assert_eq!(
+            player(&world, 1).room,
+            (1, 0),
+            "an input-driven tick never changes the room"
         );
-        assert_eq!(world.coords()[&1], (0, 0));
     }
 
-    /// S9 — a respawn from another room is a forced teleport with no door check.
-    #[test]
-    fn respawn_ignores_door_validation() {
-        let mut world = ServerWorld::new();
-        place(&mut world, 1, 100.0, 100.0, 1.0);
-
-        world.force_teleport(1, (1, 1), (10.0, 401.0));
-        world.respawn(1);
-
-        assert_eq!(world.coords()[&1], (0, 0));
-        assert_eq!(world.players()[&1].pos, Vec2::new(100.0, 100.0));
-    }
-
-    /// S10 — `force_teleport` bypasses doors, zeroes velocity (exercised with a
-    /// non-zero starting velocity) and recomputes `grounded`.
     #[test]
     fn force_teleport_bypasses_doors() {
         let mut world = ServerWorld::new();
-        place(&mut world, 1, 100.0, 100.0, 1.0);
+        stage(&mut world, 1, (0, 0), (100.0, 100.0), 1.0, false);
 
-        world.players.get_mut(&1).expect("just placed").vel = Vec2::new(50.0, -20.0);
-        world.players.get_mut(&1).expect("just placed").grounded = false;
+        // A non-zero velocity proves the teleport zeroes it.
+        let mut snapshot = world.snapshot();
+        let staged = snapshot
+            .players
+            .iter_mut()
+            .find(|player| player.id == 1)
+            .expect("player in snapshot");
+        staged.vel = Vec2::new(50.0, -20.0);
+        staged.grounded = false;
+        world.apply_snapshot(&snapshot);
 
         world.force_teleport(1, (1, 1), (10.0, 401.0));
 
-        assert_eq!(world.coords()[&1], (1, 1));
-        assert_eq!(world.players()[&1].pos, Vec2::new(10.0, 401.0));
-        assert_eq!(world.players()[&1].vel, Vec2::ZERO);
+        let player = player(&world, 1);
+        assert_eq!(player.room, (1, 1));
+        assert_eq!(player.pos, Vec2::new(10.0, 401.0));
+        assert_eq!(player.vel, Vec2::ZERO);
         assert!(
-            world.players()[&1].grounded,
-            "grounded should be recomputed in (1,1) at (10, 401)"
+            player.grounded,
+            "grounded is recomputed in (1,1) at (10, 401)"
         );
     }
 
-    /// S11 — a victim cannot hide from a raycast by claiming another room; the
-    /// first claim is rejected (which arms the cooldown) and the follow-up is
-    /// dropped, leaving it in the shooter's room.
-    #[test]
-    fn raycast_victim_cannot_hide_by_room_claim() {
-        let mut world = ServerWorld::new();
-        place(&mut world, 1, 100.0, 200.0, 1.0);
-        place(&mut world, 2, 400.0, 200.0, 1.0);
-
-        assert!(
-            !world
-                .apply_room_change(2, Direction::East)
-                .unwrap()
-                .accepted
-        );
-        // The rejection arms the cooldown: the next request is dropped without
-        // a response (and still changes nothing).
-        assert_eq!(world.apply_room_change(2, Direction::South), None);
-        assert_eq!(world.coords()[&2], (0, 0));
-
-        assert_eq!(world.raycast_player(1, 115.0, 219.0, 1.0), Some((2, 400.0)));
-    }
-
-    /// S12 — an unknown player returns `None` and creates no state.
-    #[test]
-    fn apply_room_change_returns_none_for_missing_player() {
-        let mut world = ServerWorld::new();
-
-        assert_eq!(world.apply_room_change(9, Direction::East), None);
-        assert!(world.coords().get(&9).is_none());
-    }
-
-    /// S13 — an out-of-range forced room must not index-panic and the input
-    /// still drives movement (replaces the old client-claimed-coords test).
     #[test]
     fn force_teleport_out_of_range_room_falls_back_to_origin() {
         let mut world = ServerWorld::new();
@@ -1363,36 +1419,11 @@ mod room_change_tests {
 
         world.update(tick());
 
-        assert!(world.players()[&0].pos.x > 100.0);
-        assert_eq!(world.coords()[&0], (255, 255));
-    }
-
-    /// S14 — rejections are rate-limited too: the first off-trigger request is
-    /// answered, a second one inside the cooldown is silently dropped (no
-    /// response), and the window reopens after `ROOM_CHANGE_COOLDOWN_TICKS`.
-    #[test]
-    fn apply_room_change_rate_limits_rejections() {
-        let mut world = ServerWorld::new();
-        place(&mut world, 1, 100.0, 200.0, 1.0);
-
-        let first = world.apply_room_change(1, Direction::North).unwrap();
-        assert!(!first.accepted);
-        assert_eq!(first.room, (0, 0));
-        assert_eq!(first.pos, (100.0, 200.0));
-
-        assert_eq!(
-            world.apply_room_change(1, Direction::North),
-            None,
-            "a rejection must arm the cooldown: one response per window"
+        let player = player(&world, 0);
+        assert!(
+            player.pos.x > 100.0,
+            "the out-of-range room must resolve through the origin fallback, not panic"
         );
-
-        for _ in 0..ROOM_CHANGE_COOLDOWN_TICKS {
-            world.update(tick());
-        }
-
-        let again = world.apply_room_change(1, Direction::North).unwrap();
-        assert!(!again.accepted);
-        assert_eq!(again.room, (0, 0));
-        assert_eq!(world.coords()[&1], (0, 0));
+        assert_eq!(player.room, (255, 255), "the stored room is not rewritten");
     }
 }

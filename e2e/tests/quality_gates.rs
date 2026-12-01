@@ -71,12 +71,16 @@ fn cargo_fmt_check() {
 }
 
 /// AC 32 — No `unwrap()`/`expect(` in new logic files.
-/// Checks: server/src/world.rs, client/src/network/world.rs,
-/// client/src/world/game.rs, client/src/world/lib.rs
+/// Box 4.1 (B4): the list gains the two `simulation` files that carry the
+/// movement/hit/room logic the server now delegates to. Every path must still
+/// exist, so the guard keeps watching the old client files until Boxes 6.6/7.6
+/// delete them (each edits this list in the same commit).
 #[test]
 fn test_no_unwrap_in_new_logic() {
     let files = [
         "server/src/world.rs",
+        "simulation/src/world.rs",
+        "simulation/src/prediction.rs",
         "client/src/network/world.rs",
         "client/src/world/game.rs",
         "client/src/world/lib.rs",

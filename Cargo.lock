@@ -364,6 +364,7 @@ dependencies = [
  "game",
  "glam",
  "laminar",
+ "metroidvania-simulation",
  "postcard",
  "protocol",
  "serde_json",
