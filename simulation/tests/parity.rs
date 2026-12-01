@@ -54,6 +54,15 @@ const MIRRORED_INTEGRATION_TEST: &str = "tests/state_machine.rs";
 /// out of the total-count equality. Any other divergence is a real regression.
 const DIVERGED_SOURCES: &[&str] = &["src/config.rs"];
 
+/// Modules whose `simulation` copy intentionally diverges after Task 3.
+///
+/// Box 3.2 splits bullets out of `Player` (`Player.bullets` is gone) and gives
+/// `Bullet` a global id plus a `speed` argument, so the copied inline tests can
+/// no longer be twins of the still-live `game` ones. The `game` copy dies in
+/// Task 9; until then these files are checked for existence and for a lingering
+/// `game::` token only, and are excluded from the assertion totals.
+const TASK3_DIVERGED_SOURCES: &[&str] = &["src/entities/player.rs", "src/entities/bullet.rs"];
+
 /// Consumer crates that must stay untouched during Task 1 (Box 1.4).
 ///
 /// Box 3.8 moves the `e2e` imports that do not cross a `game`-typed API
@@ -197,12 +206,22 @@ fn simulation_src_mirrors_game_src() {
         let game_relative = format!("game/{relative}");
         let simulation_relative = format!("simulation/{relative}");
 
+        if TASK3_DIVERGED_SOURCES.contains(relative) {
+            let source = read(&simulation_relative);
+            assert!(
+                !strip_comments(&source).contains("game::"),
+                "Box 3.2: `{simulation_relative}` still names `game::` in code"
+            );
+            continue;
+        }
+
         let diverged = DIVERGED_SOURCES.contains(relative);
         assert_mirrors(&game_relative, &simulation_relative, "Box 1.2", !diverged);
 
         // Files that legitimately gained tests (see `DIVERGED_SOURCES`) are
         // excluded from the total so the strict equality still guards the rest.
-        if !diverged {
+        // Task-3 entities diverge by design (Box 3.2) and are excluded too.
+        if !diverged && !TASK3_DIVERGED_SOURCES.contains(relative) {
             game_total += assertion_count(&read(&game_relative));
             simulation_total += assertion_count(&read(&simulation_relative));
         }
@@ -351,6 +370,12 @@ fn read_absolute(path: &Path) -> String {
 //    both settle on the floor. `pos.x`, direction, grounded, room and the
 //    cooldowns never drift. The tolerance is one `gravity * TICK_DT` (0.333 px),
 //    applied only to players of a scenario that has already transitioned.
+// 4. **A rejected room response position.** The legacy `apply_room_change` ran
+//    before `update`, so its rejection `RoomChangeInfo.pos` is the pre-tick
+//    position; `step` phase 4 reports the post-movement one. The player id,
+//    acceptance and room still match exactly; only `x`/`y` carry the same
+//    one-`move_speed * TICK_DT` bound as tolerance 2 (accepted responses are
+//    exact).
 // ---------------------------------------------------------------------------
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -385,16 +410,19 @@ const SCENARIOS: &[&str] = &[
 /// recorded from the *replay*, never from the legacy dump, and are the thing to
 /// re-check if the encoding changes on purpose.
 const EXPECTED_DIGESTS: &[(&str, u64)] = &[
-    ("move_right_flat", 0),
-    ("move_left_into_wall", 0),
-    ("jump_arc", 0),
-    ("shoot_miss", 0),
-    ("shoot_hit_and_respawn", 0),
-    ("two_shooters_one_victim", 0),
-    ("room_change_accepted", 0),
-    ("room_change_rejected", 0),
-    ("room_cooldown_suppresses_second_request", 0),
-    ("death_resets_room", 0),
+    ("move_right_flat", 4961867197582421551),
+    ("move_left_into_wall", 10645045497965005079),
+    ("jump_arc", 3251458511256366440),
+    ("shoot_miss", 8276413587881668667),
+    ("shoot_hit_and_respawn", 4484962517364469524),
+    ("two_shooters_one_victim", 658186975170948526),
+    ("room_change_accepted", 9405106423146768291),
+    ("room_change_rejected", 3824717466731519788),
+    (
+        "room_cooldown_suppresses_second_request",
+        17329118923348113968,
+    ),
+    ("death_resets_room", 12969738267785875050),
 ];
 
 /// One player block of a `state` line, fields kept as raw text so the exact
@@ -716,6 +744,77 @@ fn assert_within(label: &str, recorded: f32, produced: f32, tolerance: f32) {
     );
 }
 
+/// `p<id>:<accepted>:<rx>,<ry>:<x>,<y>` entries, ascending player id.
+///
+/// Accepted entries must match exactly (canonical door entry). A rejected
+/// entry's position is the legacy pre-tick position while `step` reports the
+/// post-movement one, so only that one-tick displacement is excused (the same
+/// bound as the state-line transition tolerance).
+fn compare_room_sections(recorded: &str, produced: &str, tick: u64) {
+    let recorded_entries: Vec<&str> = recorded.split_whitespace().collect();
+    let produced_entries: Vec<&str> = produced.split_whitespace().collect();
+
+    assert_eq!(
+        recorded_entries.len(),
+        produced_entries.len(),
+        "tick {tick}: the rooms section has a different entry count (recorded {recorded:?}, produced {produced:?})"
+    );
+
+    for (recorded_entry, produced_entry) in recorded_entries.iter().zip(&produced_entries) {
+        let recorded_parts: Vec<&str> = recorded_entry.split(':').collect();
+        let produced_parts: Vec<&str> = produced_entry.split(':').collect();
+        assert_eq!(
+            recorded_parts.len(),
+            4,
+            "tick {tick}: malformed room entry {recorded_entry:?}"
+        );
+        assert_eq!(
+            produced_parts.len(),
+            4,
+            "tick {tick}: malformed room entry {produced_entry:?}"
+        );
+
+        // Player id, acceptance and room are always exact.
+        for (index, label) in [(0, "player"), (1, "accepted"), (2, "room")] {
+            assert_eq!(
+                recorded_parts[index], produced_parts[index],
+                "tick {tick}: room response {label} differs (recorded {recorded_entry:?}, produced {produced_entry:?})"
+            );
+        }
+
+        if recorded_parts[1] == "1" {
+            assert_eq!(
+                recorded_entry, produced_entry,
+                "tick {tick}: an accepted room response must carry the exact canonical entry"
+            );
+            continue;
+        }
+
+        let recorded_pos: Vec<&str> = recorded_parts[3].split(',').collect();
+        let produced_pos: Vec<&str> = produced_parts[3].split(',').collect();
+        assert!(
+            recorded_pos.len() == 2 && produced_pos.len() == 2,
+            "tick {tick}: malformed room position (recorded {recorded_entry:?}, produced {produced_entry:?})"
+        );
+
+        let tolerance = common::move_step() + 1.0e-3;
+        for (index, label) in [(0, "x"), (1, "y")] {
+            let recorded_value: f32 = recorded_pos[index]
+                .parse()
+                .unwrap_or_else(|_| panic!("tick {tick}: bad recorded room {label}"));
+            let produced_value: f32 = produced_pos[index]
+                .parse()
+                .unwrap_or_else(|_| panic!("tick {tick}: bad produced room {label}"));
+            assert_within(
+                &format!("tick {tick} rejected room {label}"),
+                recorded_value,
+                produced_value,
+                tolerance,
+            );
+        }
+    }
+}
+
 /// The two documented tolerances; everything else is compared as text.
 fn compare_state_line(fixture: &Fixture, recorded: &str, produced: &str, out: &SimulationOutput) {
     let recorded_parts: Vec<&str> = recorded.split('|').collect();
@@ -832,15 +931,20 @@ fn compare_state_line(fixture: &Fixture, recorded: &str, produced: &str, out: &S
         }
     }
 
-    // Events are exact: a spawn position, a hit pair or a room response may
-    // never drift.
-    for (section, label) in [(1, "spawns"), (2, "hits"), (3, "rooms")] {
+    // Events are exact: a spawn position or a hit pair may never drift.
+    for (section, label) in [(1, "spawns"), (2, "hits")] {
         assert_eq!(
             recorded_parts[section], produced_parts[section],
             "tick {tick}: the {label} section differs (recorded {:?}, produced {:?})",
             recorded_parts[section], produced_parts[section]
         );
     }
+
+    // Room responses: an accepted entry is exact (canonical door entry); a
+    // rejection's `pos` is the legacy pre-tick position, one movement tick
+    // behind `step` phase 4's post-movement position (documented deviation 2's
+    // "one-tick movement delta" applied to the response, not just the state).
+    compare_room_sections(recorded_parts[3], produced_parts[3], tick);
 
     // Box 3.8: on a transition tick the replayed state must be the canonical
     // door entry, not merely "within a tile" of the legacy dump.
@@ -865,12 +969,12 @@ fn compare_state_line(fixture: &Fixture, recorded: &str, produced: &str, out: &S
             assert_eq!(player.fields[2], format!("{:.6}", 0.0), "zero vel.x");
             assert_eq!(player.fields[3], format!("{:.6}", 0.0), "zero vel.y");
             assert_eq!(
-                player.fields[7],
+                player.fields[6],
                 format!("{},{}", change.room.0, change.room.1),
                 "the target room is adopted"
             );
             assert_eq!(
-                player.fields[10],
+                player.fields[9],
                 config.room_change_cooldown_ticks.to_string(),
                 "the room cooldown is freshly armed"
             );

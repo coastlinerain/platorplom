@@ -100,6 +100,12 @@ are comparable. Bullet motion is pinned by `simulation/tests/step.rs`
    `recorded + 1 == produced` and nothing else; `step::shoot_cooldown_is_five_ticks`
    and `step::room_change_accepted_rejected_silent_in_cooldown` pin the real
    values.
+4. **A rejected room response position.** The legacy `apply_room_change` ran
+   before `update`, so a rejection's `RoomChangeInfo.pos` is the pre-tick
+   position; `step` phase 4 reports the post-movement one. Player id,
+   acceptance and room still match exactly, and an *accepted* response is the
+   exact canonical entry. Only the rejection `x`/`y` carries the same
+   one-`move_speed * TICK_DT` bound as deviation 2.
 
 ## Recording
 
