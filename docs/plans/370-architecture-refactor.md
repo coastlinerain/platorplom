@@ -302,12 +302,11 @@ glam = { version = "0.27", features = ["serde"] }
 serde = { version = "1.0", features = ["derive"] }
 thiserror = "1.0"
 
-# Test-only: the canonical-byte and round-trip tests must live with the type.
-# The purity audit inspects normal dependencies only (`cargo tree -e normal`),
-# which is a recorded deviation from AC-2 as literally written — see Open
-# Questions #4.
-[dev-dependencies]
-postcard = { version = "1.1.3", features = ["alloc"] }
+# No dev-dependencies. Serialization (postcard) is an adapter concern.
+# Round-trip tests live in `headless` (canonical bytes/digests) and `protocol` (GamePacket).
+# The purity audit inspects normal dependencies only (`cargo tree -e normal`).
+# AC-3b passes literally: `cargo tree -p metroidvania-simulation --locked` shows
+# only protocol, glam, serde, thiserror (+ proc-macro deps).
 
 [lints]
 workspace = true
@@ -3704,14 +3703,16 @@ plan review rather than a guess from the implementer:
    reaching into private fields, drop a peer through the same path as a timeout,
    and let `App` keep its shell responsibilities (Leave, watchdog, paused drain,
    alpha, draw). `tick_once` never draws (R4-B3).
-4. **AC-2 audit uses `-e normal` (M6, decision A).** AC-2 as written says
-   `cargo tree -p metroidvania-simulation --locked` contains no `postcard`, but
-   `postcard` is a *dev*-dependency for the canonical-byte and round-trip tests
-   that must live with the type (`simulation/tests/types.rs`). The plan keeps
-   the dev-dependency, audits normal edges only, and records the deviation here;
-   the alternative (move those two tests to `headless`/`protocol`) would put a
-   `WorldSnapshot` round-trip outside the crate that owns the type. **Owner
-   confirms; if not, Box 1.3 and AC-2 change together.**
+4. **AC-2 audit uses literal `--locked` (no `-e normal`).** AC-2 as written says
+   `cargo tree -p metroidvania-simulation --locked` contains no `postcard`.
+   **Decision (ADR-0005):** `postcard` is removed from `simulation` entirely.
+   Serialization is an adapter concern; round-trip tests live in `headless`
+   (canonical bytes/digests) and `protocol` (GamePacket). `simulation` has
+   zero external deps beyond `protocol`, `glam`, `serde`, `thiserror`.
+   AC-3b passes literally: `cargo tree -p metroidvania-simulation --locked`
+   shows only `protocol`, `glam`, `serde`, `thiserror` (+ proc-macro deps).
+   Box 1.3 updated: `postcard` removed from `simulation` dev-deps; round-trip
+   tests moved to `headless/tests/` (Task 8).
 5. **AC-30 is met by a formatted dump + digests, not raw bytes.** The legacy
    `ServerWorld` has no `WorldSnapshot`, so Box 3.1 records a `{:.6}`-stable
    state-line dump and Box 3.8 locks per-tick FNV-1a digests over

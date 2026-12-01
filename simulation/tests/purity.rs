@@ -183,12 +183,10 @@ fn manifest_normal_dependencies_are_exactly_the_allowlist() {
         "simulation may depend only on protocol, glam, serde and thiserror"
     );
 
-    let mut dev_dependencies = table_keys(&manifest, "dev-dependencies");
-    dev_dependencies.sort();
-    assert_eq!(
-        dev_dependencies,
-        vec!["postcard"],
-        "postcard is the only sanctioned dev-dependency (canonical-byte tests)"
+    let dev_dependencies = table_keys(&manifest, "dev-dependencies");
+    assert!(
+        dev_dependencies.is_empty(),
+        "simulation must have no dev-dependencies (serialization is an adapter concern; postcard tests live in headless/protocol)"
     );
 }
 

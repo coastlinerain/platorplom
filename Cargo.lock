@@ -373,7 +373,6 @@ name = "metroidvania-simulation"
 version = "0.1.0"
 dependencies = [
  "glam",
- "postcard",
  "protocol",
  "serde",
  "thiserror 1.0.69",

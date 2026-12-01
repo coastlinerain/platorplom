@@ -13,12 +13,11 @@ glam = { version = "0.27", features = ["serde"] }
 serde = { version = "1.0", features = ["derive"] }
 thiserror = "1.0"
 
-# Test-only: the canonical-byte and round-trip tests must live with the type.
-# The purity audit inspects normal dependencies only (`cargo tree -e normal`),
-# which is a recorded deviation from AC-2 as literally written — see Open
-# Questions #4.
-[dev-dependencies]
-postcard = { version = "1.1.3", features = ["alloc"] }
+# No dev-dependencies. Serialization (postcard) is an adapter concern.
+# Round-trip tests live in `headless` (canonical bytes/digests) and `protocol` (GamePacket).
+# The purity audit inspects normal dependencies only (`cargo tree -e normal`).
+# AC-3b passes literally: `cargo tree -p metroidvania-simulation --locked` shows
+# only protocol, glam, serde, thiserror (+ proc-macro deps).
 
 [lints]
 workspace = true
