@@ -9,12 +9,16 @@ fn c1_two_clients_connect_and_receive_ids() {
     let p1 = h.connect_client();
     h.tick_n(1); // Process JoinResponse
 
-    let id0 = h.client(p0).world.id;
-    let id1 = h.client(p1).world.id;
+    let id0 = h.client_joined(p0);
+    let id1 = h.client_joined(p1);
 
-    assert!(id0.is_some(), "p0 should have an assigned id");
-    assert!(id1.is_some(), "p1 should have an assigned id");
-    assert_ne!(id0, id1, "clients should have different ids");
+    assert!(id0, "p0 should have an assigned id");
+    assert!(id1, "p1 should have an assigned id");
+    assert_ne!(
+        h.client_player_id(p0),
+        h.client_player_id(p1),
+        "clients should have different ids"
+    );
 }
 
 #[test]
@@ -24,7 +28,7 @@ fn c2_remote_player_position_is_visible() {
     let p1 = h.connect_client();
     h.tick_n(1); // Process JoinResponse
 
-    let p0_id = h.client(p0).world.id.unwrap();
+    let p0_id = h.client_player_id(p0);
 
     // Move p0 right for 30 ticks.
     h.hold_right(p0, 30);
@@ -34,9 +38,10 @@ fn c2_remote_player_position_is_visible() {
     let p1_remote = h
         .client(p1)
         .world
-        .other_players
-        .get(&p0_id)
-        .expect("p1 should see p0 in other_players");
+        .remote_players()
+        .into_iter()
+        .find(|view| view.id == p0_id)
+        .expect("p1 should see p0 in remote_players");
 
     assert!(
         p1_remote.pos.x > 100.0,
@@ -52,20 +57,13 @@ fn c3_remote_interp_has_snapshots_after_playerpos() {
     let p1 = h.connect_client();
     h.tick_n(1); // Process JoinResponse
 
-    let p0_id = h.client(p0).world.id.unwrap();
+    let p0_id = h.client_player_id(p0);
 
     // A few ticks produce PlayerPos broadcasts, which push interpolation snapshots.
     h.hold_right(p0, 10);
     h.tick_n(10);
 
-    let interp = h
-        .client(p1)
-        .world
-        .other_interp
-        .get(&p0_id)
-        .expect("p1 should have interp state for p0");
-
-    let has_snapshots = interp.timestamps.iter().any(|t| t.is_some());
+    let has_snapshots = h.client(p1).world.remote_interp_snapshot_count(p0_id) > 0;
     assert!(
         has_snapshots,
         "p1 should have interpolation snapshots for p0"
@@ -78,7 +76,7 @@ fn c4_late_join_sees_existing_players() {
     let p0 = h.connect_client();
     h.tick_n(1); // Process JoinResponse for p0
 
-    let p0_id = h.client(p0).world.id.unwrap();
+    let p0_id = h.client_player_id(p0);
 
     // Move p0 right for 30 ticks.
     h.hold_right(p0, 30);
@@ -91,7 +89,12 @@ fn c4_late_join_sees_existing_players() {
     // Tick once so p1 receives a PlayerPos broadcast for p0.
     h.tick_n(1);
 
-    let p1_sees_p0 = h.client(p1).world.other_players.contains_key(&p0_id);
+    let p1_sees_p0 = h
+        .client(p1)
+        .world
+        .remote_players()
+        .iter()
+        .any(|view| view.id == p0_id);
     assert!(p1_sees_p0, "p1 (late-join) should see existing player p0");
 }
 
@@ -102,7 +105,7 @@ fn c5_player_leave_removes_remote_entry() {
     let p1 = h.connect_client();
     h.tick_n(1); // Process JoinResponse
 
-    let p0_id = h.client(p0).world.id.unwrap();
+    let p0_id = h.client_player_id(p0);
 
     // Tick so p1 knows about p0.
     h.tick_n(1);
@@ -113,7 +116,12 @@ fn c5_player_leave_removes_remote_entry() {
     // Tick once so p1 receives the Leave packet.
     h.tick_n(1);
 
-    let p1_still_sees_p0 = h.client(p1).world.other_players.contains_key(&p0_id);
+    let p1_still_sees_p0 = h
+        .client(p1)
+        .world
+        .remote_players()
+        .iter()
+        .any(|view| view.id == p0_id);
     assert!(
         !p1_still_sees_p0,
         "p1 should no longer see p0 after disconnect"
@@ -127,7 +135,7 @@ fn c6_remote_in_different_room_has_different_coords() {
     let p1 = h.connect_client();
     h.tick_n(1); // Process JoinResponse
 
-    let p0_id = h.client(p0).world.id.unwrap();
+    let p0_id = h.client_player_id(p0);
 
     // Transition p0 to room (1, 0).  Place at x=770 so the player's right
     // edge (800) is exactly at the level boundary — one pixel further right
@@ -142,16 +150,8 @@ fn c6_remote_in_different_room_has_different_coords() {
     // Tick so p1 gets the updated PlayerPos for p0.
     h.tick_n(1);
 
-    let p1_coords = (
-        h.client(p1).world.current_coords.0,
-        h.client(p1).world.current_coords.1,
-    );
-    let p0_coords_in_p1_view = h
-        .client(p1)
-        .world
-        .other_players
-        .get(&p0_id)
-        .map(|n| (n.coords.0, n.coords.1));
+    let p1_coords = h.client(p1).world.snapshot_room();
+    let p0_coords_in_p1_view = h.client(p1).world.remote_room(p0_id);
 
     if let Some(remote_coords) = p0_coords_in_p1_view {
         assert_ne!(

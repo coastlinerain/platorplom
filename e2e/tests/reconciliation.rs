@@ -66,7 +66,7 @@ fn e3_stale_playerpos_ignored() {
     h.tick_n(5);
 
     let player_id = h.client(p0).player_id;
-    h.client_mut(p0).world.last_acked_seq = 100;
+    h.client_mut(p0).world.set_last_acked_seq(100);
 
     let stale = GamePacket::PlayerPos {
         id: player_id,
@@ -97,7 +97,7 @@ fn e4_first_playerpos_sets_last_acked() {
     let p0 = h.connect_client();
 
     assert_eq!(
-        h.client(p0).world.last_acked_seq,
+        h.client(p0).world.last_acked_seq(),
         u16::MAX,
         "last_acked_seq should start at u16::MAX"
     );
@@ -105,7 +105,7 @@ fn e4_first_playerpos_sets_last_acked() {
     h.tick_n(1);
 
     assert_ne!(
-        h.client(p0).world.last_acked_seq,
+        h.client(p0).world.last_acked_seq(),
         u16::MAX,
         "first PlayerPos should set last_acked_seq away from u16::MAX"
     );
@@ -148,8 +148,9 @@ fn e6_position_error_bounded_after_100_ticks() {
         let (sx, _) = h.server_player_pos(p0);
         let (cx, _) = h.client_player_pos(p0);
         let error = (cx - sx).abs();
-        // With reconcile→predict order, the client leads the server by
-        // exactly one prediction frame (~VELOCIDAD/60 ≈ 6.67 px).
+        // With predict→reconcile order the client predicts once, then
+        // reconciles to the server's latest ack, so the residual error stays
+        // within one movement step.
         assert!(
             error < 7.0,
             "prediction error should stay below 7.0 (~1 frame); error={error}"

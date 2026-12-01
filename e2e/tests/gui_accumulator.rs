@@ -1,19 +1,16 @@
 // Box 13 (AC6, AC9): GUI accumulator at 30/60/144/10 FPS.
 //
 // Verifies the accumulator pattern: render `frame_dt` is accumulated, clamped to
-// `MAX_ACCUMULATED_FRAMES` ticks, and one `World::update(TICK_DT)` runs per sim
-// tick. `client_tick` advances once per sim tick (not per render frame).
+// `MAX_ACCUMULATED_FRAMES` ticks, and one `World::tick_local()` runs per sim
+// tick. `snapshot().tick` advances once per sim tick (not per render frame).
 //
-// NOTE: `World::update` is macroquad-free since Box 2a (input is sampled once
-// per render frame in main.rs and injected via the `move_left`/`move_right`/
-// `pressed_*` fields), so these tests run headless.
+// NOTE: `World::tick_local` is macroquad-free: input is staged by the harness /
+// `App` and injected into `advance_local_input`, so these tests run headless.
 
 use e2e::harness::TestHarness;
 use metroidvania_rust::network::world::handle_packet;
 use simulation::config::{MAX_ACCUMULATED_FRAMES, TICK_HZ};
 use simulation::fixed_timestep::FixedTimestep;
-
-const TICK_DT: f32 = 1.0 / TICK_HZ as f32;
 
 /// Simulate one render frame of the accumulator loop. The accumulate → clamp →
 /// step logic lives in `FixedTimestep` (the same implementation production's
@@ -27,7 +24,7 @@ fn simulate_frame(
 ) -> u32 {
     let steps = timestep.advance(frame_dt);
     for _ in 0..steps {
-        harness.client_mut(handle).world.update(TICK_DT);
+        harness.client_mut(handle).world.tick_local();
     }
     steps
 }
@@ -36,22 +33,24 @@ fn simulate_frame(
 /// before the accumulator loop starts.
 ///
 /// `connect_client` leaves the reply in the client's receive channel. If the
-/// first `World::update` (inside `simulate_frame`) processed it, `client_tick`
-/// would already have been incremented and the `JoinResponse` arm would reset
-/// it to 0 (clock sync restarts on join), cancelling that first sim tick and
-/// leaving `client_tick` one short of the number of `World::update` calls.
+/// first `World::tick_local` (inside `simulate_frame`) processed it, the tick
+/// count would be off by one because the join resets the local clock/tick state.
 /// Draining the pending packets up front makes each sim tick count exactly once.
 fn connect_joined_client(h: &mut TestHarness) -> e2e::ClientHandle {
     let handle = h.connect_client();
     // `connect_client` queues exactly one packet (the `JoinResponse`); drain
     // whatever is pending so the join is handled before the first sim tick.
-    // Same shape as `TestHarness::tick` (step 7a).
-    let world = &mut h.client_mut(handle).world;
-    while let Some(packet) = world.network.try_recv() {
-        handle_packet(world, packet);
+    // Same shape as `TestHarness::tick` (step 7).
+    {
+        let world = &mut h.client_mut(handle).world;
+        while let Some(packet) = world.network.try_recv() {
+            handle_packet(world, packet);
+        }
     }
+    // The manual drain above bypasses the harness's join bookkeeping.
+    h.client_mut(handle).joined = true;
     assert!(
-        h.client(handle).world.id.is_some(),
+        h.client_joined(handle),
         "client must be assigned an id before simulating"
     );
     handle
@@ -75,7 +74,7 @@ fn gui_accumulator_30_fps() {
         "30 FPS: expected ~120 sim steps over 2s, got {}",
         total
     );
-    assert_eq!(h.client(p).world.client_tick, total as u64);
+    assert_eq!(h.client(p).world.snapshot().tick, total as u64);
 }
 
 #[test]
@@ -95,7 +94,7 @@ fn gui_accumulator_60_fps() {
         total, 60,
         "60 FPS should yield exactly 1 sim step per frame"
     );
-    assert_eq!(h.client(p).world.client_tick, total as u64);
+    assert_eq!(h.client(p).world.snapshot().tick, total as u64);
 }
 
 #[test]
@@ -116,7 +115,7 @@ fn gui_accumulator_144_fps() {
         "144 FPS: expected ~60 sim steps over 1s, got {}",
         total
     );
-    assert_eq!(h.client(p).world.client_tick, total as u64);
+    assert_eq!(h.client(p).world.snapshot().tick, total as u64);
 }
 
 #[test]
@@ -136,7 +135,7 @@ fn gui_accumulator_10_fps_clamped() {
         total, 50,
         "10 FPS should yield 5 clamped sim steps per frame"
     );
-    assert_eq!(h.client(p).world.client_tick, total as u64);
+    assert_eq!(h.client(p).world.snapshot().tick, total as u64);
 }
 
 #[test]
@@ -150,5 +149,8 @@ fn gui_accumulator_spiral_of_death_protection() {
     let steps = simulate_frame(&mut h, p, 1.0f64, &mut timestep);
 
     assert_eq!(steps, MAX_ACCUMULATED_FRAMES);
-    assert_eq!(h.client(p).world.client_tick, MAX_ACCUMULATED_FRAMES as u64);
+    assert_eq!(
+        h.client(p).world.snapshot().tick,
+        MAX_ACCUMULATED_FRAMES as u64
+    );
 }

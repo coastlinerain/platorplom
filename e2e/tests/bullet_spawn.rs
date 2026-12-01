@@ -2,13 +2,31 @@
 // These tests verify the client waits for BulletSpawn before spawning bullets.
 
 use e2e::harness::TestHarness;
-use game::entities::bullet::Bullet;
 use metroidvania_rust::network::world::handle_packet;
 use protocol::GamePacket;
+use simulation::snapshot::BulletSnapshot;
 
 /// Helper to get bullet direction from velocity
-fn bullet_dir(bullet: &Bullet) -> f32 {
+fn bullet_dir(bullet: &BulletSnapshot) -> f32 {
     if bullet.vel.x > 0.0 { 1.0 } else { -1.0 }
+}
+
+/// The local world now stores own and remote bullets together; `owner_id` is the
+/// only split (Box 5.1).
+fn bullets_owned_by(
+    harness: &TestHarness,
+    handle: e2e::ClientHandle,
+    own: bool,
+) -> Vec<BulletSnapshot> {
+    let client_id = harness.client(handle).player_id;
+    harness
+        .client(handle)
+        .world
+        .snapshot()
+        .bullets
+        .into_iter()
+        .filter(|bullet| (bullet.owner_id == client_id) == own)
+        .collect()
 }
 
 /// AC 13 — World::update does NOT spawn bullet when pressed_shoot=true
@@ -29,22 +47,23 @@ fn test_no_local_bullet_on_pressed_shoot() {
 
     // After one tick, the client SHOULD have a bullet from the server's BulletSpawn
     // (not from local spawn). The local spawn on pressed_shoot is removed.
-    let client = harness.client(handle);
+    let own = bullets_owned_by(&harness, handle, true);
     assert_eq!(
-        client.world.bullets.len(),
+        own.len(),
         1,
         "Client should have bullet from server's BulletSpawn after one tick"
     );
-    let bullet = &client.world.bullets[0];
+    let bullet = &own[0];
     // Verify it's a server-authoritative bullet (not a locally-spawned one at a different position)
     // The exact position depends on server timing, but it should be near player center
     // and have the correct direction.
     assert_eq!(bullet_dir(bullet), 1.0);
-    assert_eq!(bullet.owner_id, client.player_id);
+    assert_eq!(bullet.owner_id, harness.client(handle).player_id);
 }
 
-/// AC 14 — handle_packet on BulletSpawn with owner_id == world.id spawns
-/// Bullet in world.bullets at server (x,y) with server dir.
+/// AC 14 — handle_packet on BulletSpawn with owner_id == world.player_id spawns
+/// the bullet in the local `simulation::World` at the server (x,y) with the
+/// server dir.
 #[test]
 fn test_bulletspawn_handler_spawns_own_bullet() {
     let mut harness = TestHarness::new();
@@ -71,17 +90,18 @@ fn test_bulletspawn_handler_spawns_own_bullet() {
     }
 
     // Verify bullet was spawned at server-authoritative position
-    let client = harness.client(handle);
-    assert_eq!(client.world.bullets.len(), 1);
-    let bullet = &client.world.bullets[0];
+    let own = bullets_owned_by(&harness, handle, true);
+    assert_eq!(own.len(), 1);
+    let bullet = &own[0];
     assert_eq!(bullet.pos.x, 150.0);
     assert_eq!(bullet.pos.y, 200.0);
     assert_eq!(bullet_dir(bullet), 1.0);
     assert_eq!(bullet.owner_id, client_id);
 }
 
-/// AC 14 — handle_packet on BulletSpawn with owner_id != world.id spawns
-/// Bullet in world.remote_bullets.
+/// AC 14 — handle_packet on BulletSpawn with owner_id != world.player_id also
+/// stores the bullet in the local `simulation::World`; own vs remote is only the
+/// `owner_id` split (Box 5.1).
 #[test]
 fn test_bulletspawn_handler_spawns_remote_bullet() {
     let mut harness = TestHarness::new();
@@ -110,11 +130,13 @@ fn test_bulletspawn_handler_spawns_remote_bullet() {
         handle_packet(&mut client.world, bullet_spawn);
     }
 
-    // Client B should have the bullet in remote_bullets (not bullets)
-    let client_b = harness.client(handle_b);
-    assert_eq!(client_b.world.bullets.len(), 0);
-    assert_eq!(client_b.world.remote_bullets.len(), 1);
-    let bullet = &client_b.world.remote_bullets[0];
+    // Client B should have the bullet in its local World as a remote bullet
+    // (`owner_id` is A; the local world holds no own bullet).
+    let own = bullets_owned_by(&harness, handle_b, true);
+    let remote = bullets_owned_by(&harness, handle_b, false);
+    assert_eq!(own.len(), 0);
+    assert_eq!(remote.len(), 1);
+    let bullet = &remote[0];
     assert_eq!(bullet.pos.x, 300.0);
     assert_eq!(bullet.pos.y, 400.0);
     assert_eq!(bullet_dir(bullet), -1.0);
@@ -144,7 +166,7 @@ fn test_bulletspawn_dedupe() {
     harness.tick();
 
     let client = harness.client(handle);
-    assert_eq!(client.world.bullets.len(), 1);
+    assert_eq!(client.world.snapshot().bullets.len(), 1);
 
     // Send duplicate with same bullet_id
     let bullet_spawn2 = GamePacket::BulletSpawn {
@@ -161,7 +183,7 @@ fn test_bulletspawn_dedupe() {
     // Should still have only 1 bullet (duplicate ignored)
     let client = harness.client(handle);
     assert_eq!(
-        client.world.bullets.len(),
+        client.world.snapshot().bullets.len(),
         1,
         "Duplicate BulletSpawn with same bullet_id should be ignored"
     );
@@ -191,16 +213,15 @@ fn test_e2e_bulletspawn_both_clients() {
     // Server processes the shot and broadcasts BulletSpawn to all clients
     // Both clients should receive it and spawn bullets
 
-    let client_a = harness.client(handle_a);
-    let client_b = harness.client(handle_b);
-
     // Both should have exactly 1 bullet at the same position
     // (server-authoritative spawn position)
-    assert_eq!(client_a.world.bullets.len(), 1);
-    assert_eq!(client_b.world.remote_bullets.len(), 1);
+    let own_a = bullets_owned_by(&harness, handle_a, true);
+    let remote_b = bullets_owned_by(&harness, handle_b, false);
+    assert_eq!(own_a.len(), 1);
+    assert_eq!(remote_b.len(), 1);
 
-    let bullet_a = &client_a.world.bullets[0];
-    let bullet_b = &client_b.world.remote_bullets[0];
+    let bullet_a = &own_a[0];
+    let bullet_b = &remote_b[0];
 
     // Positions should match (server-authoritative)
     assert_eq!(bullet_a.pos.x, bullet_b.pos.x);

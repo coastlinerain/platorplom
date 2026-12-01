@@ -1,20 +1,18 @@
-// Task 4 (Box 4.1, R6-M1/R7-m1): this file-level name stays the *client*
-// `game` type for as long as the client prediction block below calls `game`'s
-// `Player::update`. The server shim call site names the `simulation` type
-// fully qualified, and the prediction block names `GamePlayerInput`, so no
-// local `use` shadows either one. Box 5.1 deletes the alias with that block.
-use game::entities::player::PlayerInput as GamePlayerInput;
-use game::maps::Map;
-use metroidvania_rust::network::prediction;
+// Task 5 (Box 5.1, R5-G/R6-M1/R7-m2): the client prediction block is gone, so
+// the harness imports the `simulation` input type file-wide and the server call
+// site uses the bare literal. `client::World` now stores a `simulation::World`,
+// which is why `Map` moved to `simulation::maps` at this box.
 use metroidvania_rust::network::world::handle_packet;
 use metroidvania_rust::world::game::World;
-use metroidvania_rust::world::lib::request_room_change;
 use metroidvania_server::{PlayerHitInfo, ServerWorld};
 use protocol::GamePacket;
 use simulation::config::TICK_HZ;
+use simulation::entities::player::PlayerInput;
+use simulation::maps::Map;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use crate::ports::ScriptedInput;
 use crate::transport::LoopbackTransport;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -62,6 +60,12 @@ pub struct TestClient {
     pub handle: ClientHandle,
     pub world: World,
     pub player_id: u8,
+    /// Whether the queued `JoinResponse` has been processed (Box 5.1,
+    /// R4-m5/R6-m1: `world.player_id` is a plain `u8`, so presence needs its own
+    /// flag).
+    pub joined: bool,
+    /// Scripted keys + sticky edges for this client.
+    pub input: ScriptedInput,
     pub hold_right_frames: u32,
     pub hold_left_frames: u32,
     pub jump_queued: bool,
@@ -142,7 +146,7 @@ impl TestHarness {
         };
 
         let world_data = Map::new();
-        let world = World::new(world_data, Box::new(loopback));
+        let world = World::new(world_data, Box::new(loopback), player_id);
 
         self.server.spawn(player_id);
 
@@ -157,6 +161,8 @@ impl TestHarness {
             handle,
             world,
             player_id,
+            joined: false,
+            input: ScriptedInput::new(),
             hold_right_frames: 0,
             hold_left_frames: 0,
             jump_queued: false,
@@ -183,12 +189,18 @@ impl TestHarness {
         let tick_dt = 1.0 / TICK_HZ as f32;
         self.last_deaths.clear();
 
-        // Step 1: Apply queued inputs.
+        // Step 1: Stage each client's scripted input. The sticky-edge algorithm
+        // lives in `ports::ScriptedInput` (Box 5.1).
         for client in &mut self.clients {
-            client.world.move_left = client.hold_left_frames > 0;
-            client.world.move_right = client.hold_right_frames > 0;
-            client.world.pressed_jump = client.jump_queued;
-            client.world.pressed_shoot = client.shoot_queued;
+            client
+                .input
+                .set_held(client.hold_left_frames > 0, client.hold_right_frames > 0);
+            if client.jump_queued {
+                client.input.press_jump();
+            }
+            if client.shoot_queued {
+                client.input.press_shoot();
+            }
 
             if client.hold_right_frames > 0 {
                 client.hold_right_frames -= 1;
@@ -200,35 +212,29 @@ impl TestHarness {
             client.shoot_queued = false;
         }
 
-        // Step 2: Build and send PlayerInput from each client via PacketIO.
+        // Step 2: Predict locally and send the real frame. `advance_local_input`
+        // does the `seq` increment, the ring-buffer push and the single `step`;
+        // the harness only serializes the returned frame and any door request
+        // (the frame's `room` field is local-only).
         for client in &mut self.clients {
-            let (jump, js) =
-                prediction::advance_sticky(client.world.jump_sticky, client.world.pressed_jump);
-            let (shoot, ss) =
-                prediction::advance_sticky(client.world.shoot_sticky, client.world.pressed_shoot);
-            client.world.jump_sticky = js;
-            client.world.shoot_sticky = ss;
+            let intent = client.input.next_intent();
+            let (frame, _output) = client.world.advance_local_input(intent);
 
-            let seq = client.world.input_seq.wrapping_add(1);
-            client.world.input_seq = seq;
-
-            let input = GamePacket::PlayerInput {
+            client.world.network.send(GamePacket::PlayerInput {
                 id: client.player_id,
-                move_left: client.world.move_left,
-                move_right: client.world.move_right,
-                jump,
-                shoot,
-                seq,
-            };
-
-            client.world.input_buffer.push(prediction::InputEntry {
-                seq,
-                move_left: client.world.move_left,
-                move_right: client.world.move_right,
-                jump,
+                move_left: frame.move_left,
+                move_right: frame.move_right,
+                jump: frame.jump,
+                shoot: frame.shoot,
+                seq: frame.seq,
             });
 
-            client.world.network.send(input);
+            if let Some(direction) = client.world.take_pending_room() {
+                client.world.network.send(GamePacket::RequestRoomChange {
+                    id: client.player_id,
+                    direction,
+                });
+            }
         }
 
         // Step 3: Drain client→server channels, feed server.apply_input and
@@ -245,12 +251,12 @@ impl TestHarness {
                         shoot,
                         seq,
                     }) => {
-                        // Box 4.1 (R7-m1): the shim takes the `simulation`
-                        // type, spelled fully qualified so the file-level
-                        // `GamePlayerInput` alias keeps its single client use.
+                        // Task 5 (R5-G/R7-m2): the file-wide `simulation`
+                        // import replaces the client alias, so the literal is
+                        // the bare `PlayerInput { .. }`.
                         self.server.apply_input(
                             id,
-                            simulation::entities::player::PlayerInput {
+                            PlayerInput {
                                 move_left,
                                 move_right,
                                 jump,
@@ -305,9 +311,9 @@ impl TestHarness {
 
         // Step 4b: Broadcast PlayerDied to ALL clients (mirrors the server's
         // mandated tick order: update → PlayerDied → PlayerPos → BulletSpawn).
-        // This must precede Step 5/6: the victim's `respawn_local` clears
-        // `remote_bullets` via `load_current_level`, so the same tick's
-        // BulletSpawn has to arrive afterwards (pinned by bullet_spawn.rs).
+        // This must precede Step 5/6: the victim's local respawn
+        // (`respawn_player` + `clear_bullets`) clears its bullets, so the same
+        // tick's BulletSpawn has to arrive afterwards (pinned by bullet_spawn.rs).
         for hit in &self.last_deaths {
             let packet = GamePacket::PlayerDied { id: hit.victim_id };
             let bytes = postcard::to_allocvec(&packet).expect("serialize PlayerDied");
@@ -374,56 +380,16 @@ impl TestHarness {
             }
         }
 
-        // Step 7: Each client drains server→client channel, runs local
-        // prediction, and cleans up bullets.
-        // Order: reconcile → predict → transitions (matches plan spec).
+        // Step 7: Each client drains server→client packets and reconciles.
+        // Prediction happened in step 2; `advance_local_input` also advanced the
+        // bullets through `step`, so the old 7b/7c/7d blocks are gone.
         for client in &mut self.clients {
-            // --- 7a: receive server packets (reconciliation) ---
             while let Some(packet) = client.world.network.try_recv() {
+                if matches!(&packet, GamePacket::JoinResponse { .. }) {
+                    client.joined = true;
+                }
                 handle_packet(&mut client.world, packet);
             }
-
-            // --- 7b: local prediction ---
-            let coords = client.world.current_coords;
-            {
-                let maybe_level = client
-                    .world
-                    .levels_matrix
-                    .get(coords.1)
-                    .and_then(|row| row.get(coords.0));
-                if let Some(level) = maybe_level {
-                    // Box 4.1 (R7-m1): this block still calls `game`'s
-                    // `Player::update`, so it names the `game` type through the
-                    // file-level alias. Box 5.1 deletes the block and the alias.
-                    let local_input = GamePlayerInput {
-                        move_left: client.world.move_left,
-                        move_right: client.world.move_right,
-                        jump: client.world.pressed_jump,
-                        shoot: false,
-                    };
-
-                    client.world.player.update(tick_dt, level, &local_input);
-
-                    // NOTE: Local bullet spawn on pressed_shoot is REMOVED (Phase 2e).
-                    // Bullets are now spawned only when BulletSpawn packet arrives from server.
-
-                    // Update own bullets (physics + wall collision).
-                    for bullet in &mut client.world.bullets {
-                        bullet.update(tick_dt, level);
-                    }
-                    for bullet in &mut client.world.remote_bullets {
-                        bullet.update(tick_dt, level);
-                    }
-                }
-                // else: bogus coords — skip prediction.
-            }
-
-            // --- 7c: room-change detection (predicted body → one request) ---
-            request_room_change(&mut client.world);
-
-            // --- 7d: cleanup ---
-            client.world.bullets.retain(|b| b.active);
-            client.world.remote_bullets.retain(|b| b.active);
         }
 
         // Step 8: Advance clock.
@@ -506,9 +472,11 @@ impl TestHarness {
         self.server.apply_snapshot(&snapshot);
     }
 
+    /// Stage the predicted local body: clone/mutate/`apply_snapshot` inside the
+    /// client `World` (Box 5.1 `stage_local`; no public `player` field anymore).
     pub fn set_client_player_pos(&mut self, handle: ClientHandle, x: f32, y: f32) {
         if let Some(client) = self.clients.iter_mut().find(|c| c.handle == handle) {
-            client.world.player.pos = glam::Vec2::new(x, y);
+            client.world.stage_local(glam::Vec2::new(x, y));
         }
     }
 
@@ -536,7 +504,13 @@ impl TestHarness {
 
     pub fn client_player_pos(&self, handle: ClientHandle) -> (f32, f32) {
         if let Some(client) = self.clients.iter().find(|c| c.handle == handle) {
-            (client.world.player.pos.x, client.world.player.pos.y)
+            client
+                .world
+                .snapshot()
+                .players
+                .first()
+                .map(|player| (player.pos.x, player.pos.y))
+                .unwrap_or((0.0, 0.0))
         } else {
             (0.0, 0.0)
         }
@@ -544,13 +518,20 @@ impl TestHarness {
 
     pub fn client_player_coords(&self, handle: ClientHandle) -> (u8, u8) {
         if let Some(client) = self.clients.iter().find(|c| c.handle == handle) {
-            (
-                client.world.current_coords.0 as u8,
-                client.world.current_coords.1 as u8,
-            )
+            client.world.snapshot_room()
         } else {
             (0, 0)
         }
+    }
+
+    /// The assigned local player id (`u8`, never `Option`; Box 5.1/R4-m5).
+    pub fn client_player_id(&self, handle: ClientHandle) -> u8 {
+        self.client(handle).player_id
+    }
+
+    /// Whether the queued `JoinResponse` has been processed (R4-m5/R6-m1).
+    pub fn client_joined(&self, handle: ClientHandle) -> bool {
+        self.client(handle).joined
     }
 
     pub fn server_bullet_count(&self, handle: ClientHandle) -> usize {
@@ -560,7 +541,7 @@ impl TestHarness {
 
     pub fn client_bullet_count(&self, handle: ClientHandle) -> usize {
         if let Some(client) = self.clients.iter().find(|c| c.handle == handle) {
-            client.world.bullets.len()
+            client.world.snapshot().bullets.len()
         } else {
             0
         }
@@ -592,6 +573,12 @@ impl TestHarness {
             .expect("client not found");
         let bytes = postcard::to_allocvec(&packet).expect("serialize packet");
         let _ = self.to_clients[idx].send(bytes);
+    }
+
+    /// Send a packet through a client's transport, as if the client emitted it
+    /// (Box 5.1: `reconciliation_bullet.rs` used to reach into `world.network`).
+    pub fn inject_client_packet(&mut self, handle: ClientHandle, packet: GamePacket) {
+        self.client_mut(handle).world.network.send(packet);
     }
 
     /// Disconnect a client: remove from server, broadcast Leave to remaining

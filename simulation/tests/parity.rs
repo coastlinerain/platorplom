@@ -69,15 +69,10 @@ const TASK3_DIVERGED_SOURCES: &[&str] = &["src/entities/player.rs", "src/entitie
 /// (`game::config`, `game::state_machine`, `game::fixed_timestep`,
 /// `game::room_graph::Direction`) to `simulation::…`, so `e2e` leaves this list.
 /// Box 4.1 puts the server shim on `simulation::World`/`step`, so `server/*`
-/// leaves it too. The remaining consumers keep the guard until Boxes 5.1/7.6
-/// change their boundaries.
-const CONSUMER_TREES: &[&str] = &[
-    "game/src",
-    "game/tests",
-    "client/src",
-    "protocol/src",
-    "protocol/tests",
-];
+/// leaves it too. Box 5.1 moves the client's local player onto
+/// `simulation::World`, so `client/src` leaves the guard as well. The remaining
+/// consumers keep it until Boxes 7.6/9.1 change their boundaries.
+const CONSUMER_TREES: &[&str] = &["game/src", "game/tests", "protocol/src", "protocol/tests"];
 
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))

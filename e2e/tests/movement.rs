@@ -102,8 +102,8 @@ fn a7_prediction_tracks_server_after_reconciliation() {
     let (sx, _sy) = h.server_player_pos(p0);
     let (cx, _cy) = h.client_player_pos(p0);
 
-    // With reconcile→predict order, the client is one prediction frame
-    // ahead of the server (~VELOCIDAD/60 ≈ 6.67 px).  The error is
+    // With predict→reconcile order, the client predicts once and reconciles to
+    // the latest server acknowledgement afterwards, so the residual error is
     // bounded by one frame of movement and does not accumulate.
     let error = (cx - sx).abs();
     assert!(

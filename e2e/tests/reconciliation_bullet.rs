@@ -23,8 +23,6 @@ fn test_reconciliation_uses_confirmed_bullets() {
 
     harness.tick_n(3);
 
-    let _client = harness.client_mut(handle);
-
     // Simulate receiving BulletSpawn for seq=10
     let bullet_spawn = GamePacket::BulletSpawn {
         bullet_id: 1,
@@ -35,7 +33,7 @@ fn test_reconciliation_uses_confirmed_bullets() {
         seq: 10,
     };
 
-    _client.world.network.send(bullet_spawn);
+    harness.inject_client_packet(handle, bullet_spawn);
     harness.tick();
 
     // After handling BulletSpawn, confirmed_bullets should have entry for seq=10
@@ -61,8 +59,6 @@ fn test_e2e_no_position_snap_on_shoot() {
     let handle = harness.connect_client();
 
     harness.tick_n(3);
-
-    let _client = harness.client_mut(handle);
 
     // Position player
     harness.set_server_player_pos(handle, 100.0, 100.0);

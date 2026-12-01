@@ -8,7 +8,7 @@ fn f1_bogus_client_room_is_ignored() {
     let p0 = h.connect_client();
 
     // The client tries to claim a bogus room locally.
-    h.client_mut(p0).world.current_coords = (99, 99);
+    h.client_mut(p0).world.stage_local_room((99, 99));
 
     // Hold right so the client keeps sending normal movement inputs.
     h.hold_right(p0, 5);
@@ -73,7 +73,7 @@ fn f3_owner_bullet_spawn_correct_position() {
     // Bullet should be near the player's position (not at origin).
     // The bullet travels at BULLET_SPEED over 3 ticks and is offset by
     // player w/2 from the spawn centre, so ~70 px is a safe bound.
-    let bullets = &h.client(p0).world.bullets;
+    let bullets = h.client(p0).world.snapshot().bullets;
     if let Some(bullet) = bullets.first() {
         let dx = bullet.pos.x - px;
         let dy = bullet.pos.y - py;
@@ -106,10 +106,7 @@ fn f4_eight_players_no_panic() {
 
     // Verify all 8 clients are still connected and have ids.
     for handle in &handles {
-        assert!(
-            h.client(*handle).world.id.is_some(),
-            "client should have an id"
-        );
+        assert!(h.client_joined(*handle), "client should have an id");
     }
 }
 
@@ -131,7 +128,7 @@ fn f5_disconnect_during_room_transition() {
     h.tick_n(5);
 
     assert!(
-        h.client(p1).world.id.is_some(),
+        h.client_joined(p1),
         "new client should connect fine after mid-transition disconnect"
     );
 }

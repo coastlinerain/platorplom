@@ -340,20 +340,19 @@ pub fn send_join_req(network: &mut dyn PacketIO) {
     network.send(join_msg);
 }
 
-// Spec 2 (authoritative player death) — PlayerDied handler tests. See plan
-// Boxes 1 + 5 for the API these exercise.
+// Task 5 (Boxes 5.1–5.2) — client packet mapping and prediction wiring.
+//
+// The tests only use the public `client::World` shim from the plan; they do not
+// reach into `local_world`/`input_buffer` (the old fields are removed).
 #[cfg(test)]
 mod tests {
-    use super::{handle_packet, send_input};
+    use super::handle_packet;
     use crate::network::packet_io::PacketIO;
     use crate::world::game::World;
-    use game::config::TICK_HZ;
-    use game::entities::bullet::Bullet;
-    use game::entities::nemesis::Nemesis;
-    use game::maps::Map;
-    use game::room_graph::Direction;
-    use glam::Vec2;
     use protocol::GamePacket;
+    use simulation::config::{Config, TICK_DT};
+    use simulation::input::InputIntent;
+    use simulation::maps::Map;
     use std::cell::RefCell;
     use std::rc::Rc;
 
@@ -375,247 +374,364 @@ mod tests {
         }
     }
 
-    fn make_world() -> (World, Sends) {
+    fn make_world(player_id: u8) -> (World, Sends) {
         let sends = Sends::default();
         let world = World::new(
             Map::new(),
             Box::new(RecordingPacketIO {
                 sent: sends.clone(),
             }),
+            player_id,
         );
         (world, sends)
     }
 
-    /// C1 — `PlayerDied` for our own id rebuilds the local player from the
-    /// canonical spawn, resets room/clock state, and sends nothing at all
-    /// (`handle_packet` never sends).
+    fn player_pos(world: &World) -> glam::Vec2 {
+        world
+            .snapshot()
+            .players
+            .first()
+            .expect("the local world holds the local player")
+            .pos
+    }
+
+    fn own_player_pos(seq: u16, room: (u8, u8), x: f32, y: f32, dir: f32) -> GamePacket {
+        GamePacket::PlayerPos {
+            id: 1,
+            x,
+            y,
+            dir,
+            level_x: room.0,
+            level_y: room.1,
+            last_seq: seq,
+            server_tick: 5,
+            server_time_ms: 1_000,
+        }
+    }
+
+    fn dirty_ring(world: &mut World, ticks: usize) -> u16 {
+        let mut first_seq = None;
+        for _ in 0..ticks {
+            let (frame, _) = world.advance_local_input(InputIntent {
+                move_right: true,
+                ..InputIntent::default()
+            });
+            first_seq.get_or_insert(frame.seq);
+        }
+        first_seq.expect("at least one tick")
+    }
+
+    /// Box 5.2 / spec "Client prediction": the predicted frame clears `shoot`
+    /// so a prediction tick can never invent a bullet, while the frame handed to
+    /// the harness keeps the real intent for the server.
+    #[test]
+    fn advance_local_input_keeps_shoot_for_the_server_but_not_for_the_prediction() {
+        let (mut world, _sent) = make_world(1);
+
+        let (frame, _output) = world.advance_local_input(InputIntent {
+            shoot: true,
+            ..InputIntent::default()
+        });
+
+        assert!(
+            frame.shoot,
+            "the server-bound frame carries the shoot intent"
+        );
+        assert!(
+            world.snapshot().bullets.is_empty(),
+            "prediction must not spawn a bullet"
+        );
+    }
+
+    /// C10 — an own `PlayerPos` naming a new room is adopted before reconciling
+    /// (the reliable `RoomChangeResponse` may still be in flight).
+    #[test]
+    fn own_player_pos_with_new_room_adopts_it() {
+        let (mut world, _sent) = make_world(1);
+        world.stage_local(glam::Vec2::new(766.0, 320.0));
+
+        handle_packet(&mut world, own_player_pos(11, (1, 0), 10.0, 321.0, -1.0));
+
+        assert_eq!(world.snapshot_room(), (1, 0));
+        assert_eq!(player_pos(&world), glam::Vec2::new(10.0, 321.0));
+        assert_eq!(world.last_acked_seq(), 11);
+    }
+
+    /// C11 — a stale pre-transition own `PlayerPos` must not undo an accepted
+    /// room change.
+    #[test]
+    fn stale_own_player_pos_does_not_undo_room_change() {
+        let (mut world, _sent) = make_world(1);
+        world.stage_local(glam::Vec2::new(766.0, 320.0));
+
+        handle_packet(&mut world, own_player_pos(11, (1, 0), 10.0, 321.0, -1.0));
+        assert_eq!(world.snapshot_room(), (1, 0));
+
+        world.set_last_acked_seq(20);
+        handle_packet(&mut world, own_player_pos(5, (0, 0), 766.0, 320.0, 1.0));
+
+        assert_eq!(world.snapshot_room(), (1, 0));
+        assert_eq!(player_pos(&world), glam::Vec2::new(10.0, 321.0));
+    }
+
+    /// Box 5.2 — the solid-rect guard lives inside
+    /// `simulation::prediction::reconcile`: the stale/ack/drain step still runs,
+    /// so the ack advances even when the letterboxed position is skipped. The
+    /// old client-side `solid_in_rect` pre-check skipped the whole call.
+    #[test]
+    fn own_player_pos_solid_correction_still_advances_ack() {
+        let (mut world, _sent) = make_world(1);
+        world.stage_local(glam::Vec2::new(100.0, 100.0));
+        world.set_last_acked_seq(0);
+
+        handle_packet(&mut world, own_player_pos(7, (0, 0), 0.0, 0.0, -1.0));
+
+        let snapshot = world.snapshot();
+        assert_eq!(snapshot.players[0].pos, glam::Vec2::new(100.0, 100.0));
+        assert_eq!(snapshot.players[0].dir, 1.0);
+        assert_eq!(world.last_acked_seq(), 7);
+    }
+
+    /// Box 5.2 — the predicted input is stored in the ring buffer as an
+    /// `InputEntry` (no shoot) and reconciled on the next own `PlayerPos`.
+    #[test]
+    fn own_player_pos_replays_unacknowledged_inputs() {
+        let (mut world, _sent) = make_world(1);
+        world.stage_local(glam::Vec2::new(100.0, 100.0));
+        let ack = dirty_ring(&mut world, 3);
+
+        handle_packet(&mut world, own_player_pos(ack, (0, 0), 100.0, 100.0, 1.0));
+
+        let expected = 100.0 + 2.0 * Config::default().move_speed * TICK_DT;
+        let actual = player_pos(&world).x;
+        assert!(
+            (actual - expected).abs() < 0.5,
+            "two unacked entries replay from the corrected position; expected {expected}, got {actual}"
+        );
+    }
+
+    /// C1 — a self `PlayerDied` respawns the local body at the canonical spawn,
+    /// clears the local bullets and never sends a packet.
     #[test]
     fn player_died_for_self_respawns_local_player() {
-        let (mut world, sent) = make_world();
-        world.id = Some(7);
-        world.player.id = 7;
-        world.player.pos = Vec2::new(500.0, 300.0);
-        world.player.vel = Vec2::new(1.0, 2.0);
-        world.player.grounded = true;
-        world.player.dir = -1.0;
-        world.current_coords = (0, 1);
-        world.client_tick = 42;
-        world.server_tick_offset = -3;
-        world.clock_offset_ms = 99;
-        world.last_server_tick = 7;
-        world.last_server_time_ms = 8;
-        world.last_acked_server_tick = 9;
+        let (mut world, sent) = make_world(7);
+        world.stage_local(glam::Vec2::new(500.0, 300.0));
+        handle_packet(
+            &mut world,
+            GamePacket::BulletSpawn {
+                bullet_id: 3,
+                x: 150.0,
+                y: 200.0,
+                dir: 1.0,
+                owner_id: 7,
+                seq: 1,
+            },
+        );
 
         handle_packet(&mut world, GamePacket::PlayerDied { id: 7 });
 
-        assert_eq!(world.player.pos, Vec2::new(100.0, 100.0));
-        assert_eq!(world.player.vel, Vec2::ZERO);
-        assert_eq!(world.player.dir, 1.0);
-        assert!(!world.player.grounded);
-        assert_eq!(world.player.id, 7);
-        assert_eq!(world.current_coords, (0, 0));
-
-        // All six clock-sync fields zeroed.
-        assert_eq!(world.client_tick, 0);
-        assert_eq!(world.server_tick_offset, 0);
-        assert_eq!(world.clock_offset_ms, 0);
-        assert_eq!(world.last_server_tick, 0);
-        assert_eq!(world.last_server_time_ms, 0);
-        assert_eq!(world.last_acked_server_tick, 0);
-
-        // Interpolation source snapped to the respawn state.
-        assert_eq!(world.prev_player_pos, world.player.pos);
-        assert_eq!(world.prev_player_dir, world.player.dir);
-
-        // Bullet tracking cleared.
-        assert!(world.bullets.is_empty());
-        assert!(world.spawned_bullet_ids.is_empty());
-        assert!(world.confirmed_bullets.is_empty());
-
-        // `handle_packet` never sends (the self-report path is gone).
-        assert!(sent.0.borrow().is_empty());
+        let snapshot = world.snapshot();
+        assert_eq!(snapshot.players.len(), 1);
+        assert_eq!(snapshot.players[0].id, 7);
+        assert_eq!(snapshot.players[0].pos, glam::Vec2::new(100.0, 100.0));
+        assert_eq!(snapshot.players[0].vel, glam::Vec2::ZERO);
+        assert_eq!(snapshot.players[0].dir, 1.0);
+        assert!(!snapshot.players[0].grounded);
+        assert_eq!(snapshot.players[0].room, (0, 0));
+        assert!(snapshot.bullets.is_empty(), "respawn clears the bullets");
+        assert!(
+            sent.0.borrow().is_empty(),
+            "handle_packet never sends a packet"
+        );
     }
 
-    /// C2 — `PlayerDied` for a remote id drops the stale `Nemesis` and its
-    /// interpolation state, leaving other remotes and the local player alone.
+    /// C2 — a remote `PlayerDied` drops the remote view until the next
+    /// `PlayerPos`, leaving the local player alone.
     #[test]
-    fn player_died_for_remote_removes_nemesis() {
-        let (mut world, _sent) = make_world();
-        world.id = Some(1);
-        world
-            .other_players
-            .insert(2, Nemesis::new(2, Vec2::new(400.0, 200.0)));
-        world.other_interp.entry(2).or_default();
-        // Control: an unrelated remote must survive.
-        world
-            .other_players
-            .insert(3, Nemesis::new(3, Vec2::new(500.0, 200.0)));
-        world.other_interp.entry(3).or_default();
+    fn player_died_for_remote_removes_remote_view() {
+        let (mut world, _sent) = make_world(1);
+        handle_packet(
+            &mut world,
+            GamePacket::PlayerPos {
+                id: 2,
+                x: 400.0,
+                y: 200.0,
+                dir: -1.0,
+                level_x: 0,
+                level_y: 0,
+                last_seq: 1,
+                server_tick: 1,
+                server_time_ms: 1,
+            },
+        );
+        assert_eq!(world.remote_players().len(), 1);
 
         handle_packet(&mut world, GamePacket::PlayerDied { id: 2 });
 
-        assert!(!world.other_players.contains_key(&2));
-        assert!(!world.other_interp.contains_key(&2));
-        assert!(world.other_players.contains_key(&3));
-        assert!(world.other_interp.contains_key(&3));
-        assert_eq!(world.id, Some(1));
-        // The local player is untouched by a remote death.
-        assert_eq!(world.player.pos, Vec2::new(100.0, 100.0));
+        assert!(world.remote_players().is_empty());
+        assert_eq!(world.remote_room(2), None);
+        assert_eq!(player_pos(&world), glam::Vec2::new(100.0, 100.0));
+        assert_eq!(world.player_id(), 1);
     }
 
-    /// C3 — a remote bullet overlapping the local player is purely visual: no
-    /// teleport and **zero `PlayerDied` sends**. A `PlayerInput` heartbeat is
-    /// still expected because `world.id.is_some()` — do not assert zero sends.
+    /// C3 — a remote bullet is cosmetic: it lives in the local `World`
+    /// (`owner_id` is the only split), contact never kills, and the client
+    /// never sends `PlayerDied`.
     #[test]
     fn remote_bullet_contact_does_not_kill_or_send() {
-        let (mut world, sent) = make_world();
-        world.id = Some(1);
-        // The bullet's owner must exist or `update_remote_bullets_position`
-        // retains it away.
-        world
-            .other_players
-            .insert(2, Nemesis::new(2, Vec2::new(400.0, 200.0)));
-        // Overlaps the local rect 100..130 × 100..138.
-        world
-            .remote_bullets
-            .push(Bullet::new(Vec2::new(110.0, 115.0), 1.0, 2));
+        let (mut world, sent) = make_world(1);
+        handle_packet(
+            &mut world,
+            GamePacket::PlayerPos {
+                id: 2,
+                x: 400.0,
+                y: 200.0,
+                dir: -1.0,
+                level_x: 0,
+                level_y: 0,
+                last_seq: 1,
+                server_tick: 1,
+                server_time_ms: 1,
+            },
+        );
+        handle_packet(
+            &mut world,
+            GamePacket::BulletSpawn {
+                bullet_id: 9,
+                x: 110.0,
+                y: 115.0,
+                dir: 1.0,
+                owner_id: 2,
+                seq: 1,
+            },
+        );
+        let before = player_pos(&world);
 
-        let before = world.player.pos;
-        world.update(1.0 / TICK_HZ as f32);
+        let (frame, _) = world.advance_local_input(InputIntent::default());
+        assert_eq!(frame.player_id, 1);
 
         assert!(
-            (world.player.pos - before).length() < 2.0,
-            "remote bullet contact must not teleport the local player (before {before:?}, after {:?})",
-            world.player.pos
+            (player_pos(&world) - before).length() < 2.0,
+            "remote bullet contact must not teleport the local player"
         );
-        assert_eq!(world.current_coords, (0, 0));
+        assert_eq!(world.snapshot_room(), (0, 0));
         assert!(
             sent.0
                 .borrow()
                 .iter()
-                .all(|p| !matches!(p, GamePacket::PlayerDied { .. })),
-            "client must never send PlayerDied: {:?}",
-            sent.0.borrow()
+                .all(|packet| !matches!(packet, GamePacket::PlayerDied { .. })),
+            "the client never sends PlayerDied"
         );
     }
 
-    /// C7 — `send_input` builds a `PlayerInput` with no room fields (the struct
-    /// itself is the compile-time assertion) and still carries flags + seq.
+    /// Box 5.1 — `BulletSpawn` is applied to the local `World` for both own and
+    /// remote owners; dedupe is by bullet id.
     #[test]
-    fn send_input_omits_room_fields() {
-        let (mut world, sends) = make_world();
-        world.id = Some(3);
-        world.move_right = true;
-        world.pressed_jump = true;
+    fn bullet_spawn_from_any_owner_lands_in_the_local_world() {
+        let (mut world, _sent) = make_world(1);
 
-        send_input(&mut world);
-
-        {
-            let sent = sends.0.borrow();
-            assert_eq!(sent.len(), 1);
-            match &sent[0] {
-                GamePacket::PlayerInput {
-                    id,
-                    move_left,
-                    move_right,
-                    jump,
-                    shoot,
-                    seq,
-                } => {
-                    assert_eq!(*id, 3);
-                    assert!(!*move_left);
-                    assert!(*move_right);
-                    assert!(*jump);
-                    assert!(!*shoot);
-                    assert_eq!(*seq, world.input_seq);
-                }
-                other => panic!("expected PlayerInput, got {other:?}"),
-            }
-        }
-        assert_eq!(world.input_buffer.len(), 1);
-    }
-
-    /// A single buffered movement input, used to prove the room-change paths
-    /// clear it.
-    fn dirty_input(world: &mut World) {
-        world
-            .input_buffer
-            .push(crate::network::prediction::InputEntry {
+        handle_packet(
+            &mut world,
+            GamePacket::BulletSpawn {
+                bullet_id: 4,
+                x: 150.0,
+                y: 200.0,
+                dir: 1.0,
+                owner_id: 1,
                 seq: 1,
-                move_left: true,
-                move_right: false,
-                jump: false,
-            });
+            },
+        );
+        handle_packet(
+            &mut world,
+            GamePacket::BulletSpawn {
+                bullet_id: 5,
+                x: 300.0,
+                y: 220.0,
+                dir: -1.0,
+                owner_id: 2,
+                seq: 2,
+            },
+        );
+
+        let snapshot = world.snapshot();
+        assert_eq!(snapshot.bullets.len(), 2);
+        assert_eq!(snapshot.bullets[0].owner_id, 1);
+        assert_eq!(snapshot.bullets[1].owner_id, 2);
+
+        handle_packet(
+            &mut world,
+            GamePacket::BulletSpawn {
+                bullet_id: 4,
+                x: 999.0,
+                y: 999.0,
+                dir: 1.0,
+                owner_id: 1,
+                seq: 1,
+            },
+        );
+        assert_eq!(world.snapshot().bullets.len(), 2);
+        assert_eq!(
+            world.snapshot().bullets[0].pos,
+            glam::Vec2::new(150.0, 200.0)
+        );
     }
 
-    /// C8 — an accepted `RoomChangeResponse` applies the room/entry, zeroes
-    /// velocity, preserves `dir`, clears the input buffer and bullets, and is
-    /// idempotent.
+    /// F-M4 — an inbound `Leave` drops the remote view.
     #[test]
-    fn room_change_response_accepted_applies_room_and_entry() {
-        let (mut world, _sent) = make_world();
-        world.id = Some(1);
-        world.player.id = 1;
-        world.current_coords = (0, 0);
-        world.player.pos = Vec2::new(766.0, 320.0);
-        world.player.dir = -1.0;
-        world.pending_room_change = Some(Direction::East);
-        world.room_change_armed = true;
-        dirty_input(&mut world);
-        world.bullets.push(Bullet::new(Vec2::new(0.0, 0.0), 1.0, 1));
-
+    fn leave_packet_removes_remote_view() {
+        let (mut world, _sent) = make_world(1);
         handle_packet(
             &mut world,
-            GamePacket::RoomChangeResponse {
-                accepted: true,
-                level_x: 1,
+            GamePacket::PlayerPos {
+                id: 2,
+                x: 400.0,
+                y: 200.0,
+                dir: -1.0,
+                level_x: 0,
                 level_y: 0,
-                x: 10.0,
-                y: 321.0,
+                last_seq: 1,
+                server_tick: 1,
+                server_time_ms: 1,
             },
         );
+        assert!(!world.remote_players().is_empty());
 
-        assert_eq!(world.current_coords, (1, 0));
-        assert_eq!(world.player.pos, Vec2::new(10.0, 321.0));
-        assert_eq!(world.player.vel, Vec2::ZERO);
-        assert_eq!(world.player.dir, -1.0);
-        assert_eq!(world.prev_player_pos, world.player.pos);
-        assert_eq!(world.pending_room_change, None);
-        assert!(!world.room_change_armed);
-        assert!(world.input_buffer.is_empty());
-        assert!(world.bullets.is_empty());
+        handle_packet(&mut world, GamePacket::Leave { id: 2 });
 
-        // Applying the same ack again is harmless.
-        handle_packet(
-            &mut world,
-            GamePacket::RoomChangeResponse {
-                accepted: true,
-                level_x: 1,
-                level_y: 0,
-                x: 10.0,
-                y: 321.0,
-            },
-        );
-
-        assert_eq!(world.current_coords, (1, 0));
-        assert_eq!(world.player.pos, Vec2::new(10.0, 321.0));
-        assert_eq!(world.player.vel, Vec2::ZERO);
-        assert_eq!(world.pending_room_change, None);
-        assert!(!world.room_change_armed);
+        assert!(world.remote_players().is_empty());
+        assert_eq!(world.remote_room(2), None);
     }
 
-    /// C9 — a rejected response snaps the body to the authoritative position,
-    /// clears the buffer, records the retry delay, and does not change room.
+    /// C8 — an accepted `RoomChangeResponse` applies the room/entry and zeroes
+    /// velocity.
+    #[test]
+    fn room_change_response_accepted_updates_room_and_pos() {
+        let (mut world, _sent) = make_world(1);
+        world.stage_local(glam::Vec2::new(766.0, 320.0));
+
+        handle_packet(
+            &mut world,
+            GamePacket::RoomChangeResponse {
+                accepted: true,
+                level_x: 1,
+                level_y: 0,
+                x: 10.0,
+                y: 321.0,
+            },
+        );
+
+        let snapshot = world.snapshot();
+        assert_eq!(world.snapshot_room(), (1, 0));
+        assert_eq!(snapshot.players[0].pos, glam::Vec2::new(10.0, 321.0));
+        assert_eq!(snapshot.players[0].vel, glam::Vec2::ZERO);
+    }
+
+    /// C9 — a rejected response snaps the body back to the authoritative
+    /// position without changing room.
     #[test]
     fn room_change_response_rejected_snaps_back() {
-        let (mut world, _sent) = make_world();
-        world.id = Some(1);
-        world.player.id = 1;
-        world.current_coords = (0, 0);
-        world.player.pos = Vec2::new(500.0, 300.0);
-        world.pending_room_change = Some(Direction::East);
-        world.room_change_armed = true;
-        dirty_input(&mut world);
+        let (mut world, _sent) = make_world(1);
+        world.stage_local(glam::Vec2::new(500.0, 300.0));
 
         handle_packet(
             &mut world,
@@ -628,90 +744,11 @@ mod tests {
             },
         );
 
-        assert_eq!(world.current_coords, (0, 0));
-        assert_eq!(world.player.pos, Vec2::new(760.0, 321.0));
-        assert_eq!(world.player.vel, Vec2::ZERO);
-        assert_eq!(world.prev_player_pos, world.player.pos);
-        assert_eq!(world.pending_room_change, None);
+        assert_eq!(world.snapshot_room(), (0, 0));
         assert_eq!(
-            world.room_change_retry,
-            game::config::ROOM_CHANGE_RETRY_TICKS
+            world.snapshot().players[0].pos,
+            glam::Vec2::new(760.0, 321.0)
         );
-        assert!(world.input_buffer.is_empty());
-    }
-
-    /// C10 — an own `PlayerPos` naming a new room is adopted before
-    /// reconciling (the response may still be in flight on the reliable
-    /// stream).
-    #[test]
-    fn own_player_pos_with_new_room_adopts_it() {
-        let (mut world, _sent) = make_world();
-        world.id = Some(1);
-        world.player.id = 1;
-        world.current_coords = (0, 0);
-        world.last_acked_seq = 10;
-
-        handle_packet(
-            &mut world,
-            GamePacket::PlayerPos {
-                id: 1,
-                x: 10.0,
-                y: 321.0,
-                dir: 1.0,
-                level_x: 1,
-                level_y: 0,
-                last_seq: 11,
-                server_tick: 5,
-                server_time_ms: 1000,
-            },
-        );
-
-        assert_eq!(world.current_coords, (1, 0));
-        assert_eq!(world.player.pos, Vec2::new(10.0, 321.0));
-        assert_eq!(world.prev_player_pos, world.player.pos);
-        assert!(world.input_buffer.is_empty());
-        assert_eq!(world.last_acked_seq, 11);
-    }
-
-    /// C11 — a stale pre-transition own `PlayerPos` must not undo an accepted
-    /// room change.
-    #[test]
-    fn stale_own_player_pos_does_not_undo_room_change() {
-        let (mut world, _sent) = make_world();
-        world.id = Some(1);
-        world.player.id = 1;
-        world.current_coords = (0, 0);
-        world.player.pos = Vec2::new(766.0, 320.0);
-
-        handle_packet(
-            &mut world,
-            GamePacket::RoomChangeResponse {
-                accepted: true,
-                level_x: 1,
-                level_y: 0,
-                x: 10.0,
-                y: 321.0,
-            },
-        );
-        assert_eq!(world.current_coords, (1, 0));
-
-        world.last_acked_seq = 20;
-        handle_packet(
-            &mut world,
-            GamePacket::PlayerPos {
-                id: 1,
-                x: 766.0,
-                y: 320.0,
-                dir: 1.0,
-                level_x: 0,
-                level_y: 0,
-                last_seq: 5,
-                server_tick: 5,
-                server_time_ms: 1000,
-            },
-        );
-
-        assert_eq!(world.current_coords, (1, 0));
-        assert_eq!(world.player.pos, Vec2::new(10.0, 321.0));
+        assert_eq!(world.snapshot().players[0].vel, glam::Vec2::ZERO);
     }
 }

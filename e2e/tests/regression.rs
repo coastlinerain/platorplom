@@ -36,8 +36,14 @@ Stage	Status
 
     // Also verify the client only has one assigned id
     let client = harness.client(handle);
-    assert!(client.world.id.is_some(), "Client should have assigned ID");
-    assert_eq!(client.world.player.id, client.world.id.unwrap());
+    assert!(
+        harness.client_joined(handle),
+        "Client should have assigned ID"
+    );
+    assert_eq!(
+        client.world.snapshot().players[0].id,
+        harness.client_player_id(handle)
+    );
 
     // The server's total_shots should be empty (no duplicate player entities)
     // This test passes if the Phase 2d fix is still in place.

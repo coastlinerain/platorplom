@@ -325,9 +325,9 @@ fn e2e_jump_after_enter_does_not_bounce_back() {
 
     // "Just entered": disarmed inside the reverse (North) band; the jump needs
     // a grounded body on both sides.
-    h.client_mut(p0).world.room_change_armed = false;
+    h.client_mut(p0).world.set_room_change_armed(false);
     h.set_server_player_grounded(p0, true);
-    h.client_mut(p0).world.player.grounded = true;
+    h.client_mut(p0).world.stage_local_grounded(true);
 
     h.press_jump(p0);
     for tick in 0..130 {
@@ -355,17 +355,17 @@ fn e2e_jump_out_and_back_into_door_still_works() {
 
     // Just entered (0,0) from (0,1): disarmed inside the South band.
     place(&mut h, p0, (0, 0), (305.0, 432.0));
-    h.client_mut(p0).world.room_change_armed = false;
+    h.client_mut(p0).world.set_room_change_armed(false);
 
     // The (0,0) entry itself is a pit walled off at row 11, so stage both
     // sides on the adjacent floor to leave the band on the ground.
     h.set_server_player_pos(p0, 200.0, 401.0);
     h.set_client_player_pos(p0, 200.0, 401.0);
     h.set_server_player_grounded(p0, true);
-    h.client_mut(p0).world.player.grounded = true;
+    h.client_mut(p0).world.stage_local_grounded(true);
     h.tick_n(3);
     assert!(
-        h.client_mut(p0).world.room_change_armed,
+        h.client_mut(p0).world.door_armed(),
         "leaving the band on the ground must re-arm the door detector"
     );
 

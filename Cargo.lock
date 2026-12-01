@@ -350,6 +350,7 @@ dependencies = [
  "glam",
  "laminar",
  "macroquad",
+ "metroidvania-simulation",
  "postcard",
  "protocol",
  "serde",
