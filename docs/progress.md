@@ -2,7 +2,7 @@
 
 Working memory for the project. **Update this at the end of every task.**
 
-> Last updated: 2026-12-01 (architecture refactor Task 2 / Phase 2 COMPLETE — `simulation` now has the four adapter ports + value types (`InputFrame`, `SimulationOutput`, `WorldSnapshot`, `RenderFrame`, `Config`); 345 workspace tests green; next: Task 3 (`World`/`step`/prediction + parity fixtures))
+> Last updated: 2026-12-01 (architecture refactor Task 3 / Phase 3a COMPLETE — `simulation` now has `World`, the single `step` entry point, pure `prediction::reconcile`, and ten legacy characterization fixtures replaying green; 421 workspace tests, 168 in `metroidvania-simulation`; next: Task 4 (`ServerWorld` delegates to `World`/`step`))
 
 ## Current status
 
@@ -216,15 +216,52 @@ said 2.8 but the plan has seven). **Task 2 = Phase 2**; Tasks 3–9 remain.
       Copied test names are still checked; only the assertion-count equality is
       waived for that one file (and it must grow).
 - [ ] Handoff: CI `purity` job run on the branch (orchestrator pushes)
-- [ ] Next: Task 3 — `World`/`step`/prediction + characterization fixtures
+
+## Architecture refactor Task 3 — `World`, `step`, prediction, parity (`refactor/370-architecture-refactor`)
+
+Plan: `docs/plans/370-architecture-refactor.md` (Boxes 3.1–3.9). **Task 3 =
+Phase 3a**; Tasks 4–9 remain. `ServerWorld` and the client `World` still run the
+game unchanged.
+
+- [x] Box 3.1 — two read-only `ServerWorld` cooldown accessors (R7-MB); recorder
+      fixed to capture the pre-tick `stage` state and to satisfy
+      `clippy::type_complexity`; ten fixtures written under
+      `simulation/tests/fixtures/` (plus the existing README)
+- [x] Box 3.2 — `Player` without bullets, movement-only `Player::update` taking
+      `PlayerInput` by value and reading `&Config`; `Bullet` with global
+      `BulletId`/owner/active/speed; B8 rule pinned
+- [x] Box 3.3 — `World` (`BTreeMap` players/bullets, lifecycle, snapshot
+      transfer, `bullet_level`, `level`/`level_at` R7-MA fallback) and
+      `lib` re-exports; inline tests for both private helpers
+- [x] Box 3.4 — `step` phases 1–3 (cooldowns, normalize last-wins/drop unknown,
+      movement from `Config` with `shoot` ignored)
+- [x] Box 3.5 — `step` phases 4–6 (room accept/reject/silent cooldown, hitscan
+      with sorted shooters/victims, allocator, respawns)
+- [x] Box 3.6 — `step` phases 7–9 (bullet advance/drop, wrapping tick, sorted
+      output); AC-15/AC-20 determinism tests green
+- [x] Box 3.7 — `simulation/src/prediction.rs`: `InputEntry`,
+      `InputRingBuffer`, `PlayerCorrection`, `reconcile`; tick-advance test's
+      initial ack corrected to `u16::MAX` ("no ack yet")
+- [x] Box 3.8 — ten fixtures replay green through `World`/`step`; FNV-1a
+      digests recorded; `e2e` imports that can move are on `simulation::…`
+      (`game::state_machine` stays until Box 7.6)
+- [x] Box 3.9 — gate green: 168 `simulation` tests, 421 workspace tests (4
+      ignored), fmt + clippy `--all-targets --all-features --workspace --locked
+      -D warnings` clean, purity green
+- [x] Recorded test corrections: `parity.rs` marks `entities/{player,bullet}.rs`
+      intentionally diverged after Box 3.2; the canonical-entry field indices
+      were off by one (room token 6, room cooldown 9); a rejected room
+      response's legacy pre-tick `pos` gets the same bounded one-tick tolerance
+      as the transition delta (deviation 4 in the fixtures README)
+- [ ] Handoff: CI `purity` job run on the branch (orchestrator pushes)
 
 ## Next actions (top = do first)
 
-1. **Architecture refactor — Task 3** (`docs/plans/370-architecture-refactor.md`):
-   record the ten characterization fixtures from today's `ServerWorld` (Box 3.1),
-   then `World`/`step`/`prediction` with determinism/parity tests. Task 2 is
-   green but the branch is not pushed. Keep everything on Rust 1.85: no let
-   chains, no `cast_signed`/`cast_unsigned`.
+1. **Architecture refactor — Task 4** (`docs/plans/370-architecture-refactor.md`):
+   `ServerWorld` delegates to `World`/`step`, e2e switches staging to
+   snapshots, and the Box 3.1 recorder is deleted with the exact transition
+   delta added to `parity.rs`. Task 3 is green but the branch is not pushed.
+   Keep everything on Rust 1.85: no let chains, no `cast_signed`/`cast_unsigned`.
 2. **Merge spec 3 → dev** — `feat/350-authoritative-room-membership` is complete and
    green (247 passed / 3 ignored; fmt + clippy clean; grep clean). The owner
    validates, then opens/merges the PR. Do not merge from the agent.

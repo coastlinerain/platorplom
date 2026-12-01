@@ -1,7 +1,9 @@
 # Architecture Refactor: Deterministic Simulation Core + Adapter Ports — Implementation Plan
 
-- Status: draft (revision 7 — seventh-review majors/minors resolved)
-  — **Tasks 0–2 (Phases 0–2) implemented 2026-12-01**, Tasks 3–9 open
+- Status: implemented through Task 3 (revision 7 — seventh-review majors/minors resolved)
+  — **Tasks 0–3 (Phases 0–3a) implemented 2026-12-01**; Tasks 4–9 open
+  — 421 workspace tests green (168 in `metroidvania-simulation`, including the
+  ten parity scenarios)
 - Spec: `docs/specs/370-architecture-refactor.md`
 - Date: 2026-12-01
 - Branch: `refactor/370-architecture-refactor` (already branched from `dev`; do not create a branch)
@@ -2082,7 +2084,7 @@ accessors, R7-MB; the file dies with the shim in Box 6.6),
 
 #### Box 3.1 — Record the ten characterization fixtures from today's server
 
-- [ ] done
+- [x] done
 - **Acceptance**: `server/tests/record_parity_fixtures.rs` contains an
   `#[ignore]` recorder that drives the **current `ServerWorld`** (+
   `apply_room_change` between ticks) through the ten scenarios and writes one
@@ -2140,14 +2142,14 @@ accessors, R7-MB; the file dies with the shim in Box 6.6),
   from the workspace root, then `git status` shows exactly ten fixtures +
   `README.md`, all under `simulation/tests/fixtures/` (AC-30)
 - **Explain**
-  - What:
-  - Why:
-  - Rust concepts:
-  - Watch out:
+  - What: added `ServerWorld::{shoot_cooldown, room_change_cooldown}` (`.get(&id).copied().unwrap_or(0)`), made the recorder capture each `stage` line at `place` time (it previously rendered the post-scenario state), and wrote the ten `simulation/tests/fixtures/*.txt` files plus the existing `README.md`.
+  - Why: `simulation/tests/parity.rs` needs a fixed oracle recorded from today's implementation before `World`/`step` exists. The cooldown maps are private, so the integration-test recorder could not emit the two required columns without public read-only accessors; the `stage` line is the replay's only staging hook and must be the pre-tick truth.
+  - Rust concepts: module-private fields vs. public accessor methods; `Option::copied`/`unwrap_or`; `tests/` integration crates only see the public API; `format!("{:.6}")` as a stable text projection; a `type Scenario` alias to keep `clippy::type_complexity` quiet.
+  - Watch out: `recorded_from` is metadata and is never compared; `render_state` here and in `parity.rs` must stay byte-identical. Re-running the recorder after a commit changes `recorded_from`, and Box 4.1 deletes the recorder instead of re-recording. The two accessors survive unused and die with the shim in Box 6.6.
 
 #### Box 3.2 — Split bullets out of `Player`; global `BulletId`; pin the level rule
 
-- [ ] done
+- [x] done
 - **Acceptance**: `simulation::Player` has no `bullets` field and
   `Player::update` performs movement only (zero `vel.x`, held move, edge jump,
   `dir`, gravity, X move/collide, Y move/collide, recompute grounded — same
@@ -2174,14 +2176,14 @@ accessors, R7-MB; the file dies with the shim in Box 6.6),
   rewritten to "movement only" (AC-29); the `bullet_level` rule tests land with
   Boxes 3.3/3.6 where `World` and `step` exist (B8)
 - **Explain**
-  - What:
-  - Why:
-  - Rust concepts:
-  - Watch out:
+  - What: `Player` lost `bullets`; `Player::update(dt, level, input: PlayerInput, config: &Config)` is movement-only and ignores `shoot`; `Player::reset` restores the canonical spawn. `Bullet` gained `id: BulletId` and `new(id, pos, dir, owner_id, speed)` while keeping `active`/`owner_id`/`check_collision`. The inline player tests now assert movement and the shoot-ignored contract.
+  - Why: `World` owns the global bullet map and `step` owns phase 5, so a player must not mutate a private bullet list. A by-value `PlayerInput` (`Copy`) matches the spec's phase table and removes a borrow at the call site.
+  - Rust concepts: splitting one struct into two concerns without reordering the arithmetic; `Copy` input; `&mut self` plus a borrowed `&Level`; `reset` via `*self = Self::new(id)`.
+  - Watch out: the eight movement steps are bit-for-bit legacy order. `shoot` must stay ignored here, or prediction replay would spawn bullets. The `game` copy still has `bullets` until Task 9, so `parity.rs` lists these two files as intentionally diverged instead of pretending they mirror.
 
 #### Box 3.3 — `World` state and lifecycle
 
-- [ ] done
+- [x] done
 - **Acceptance**: `World` exactly as specified (`BTreeMap` for players and
   bullets, `PlayerState` wrapper, private fields); declare `pub mod world;` in
   `simulation/src/lib.rs` and `pub use world::{snapshot, World};` (the free
@@ -2236,14 +2238,14 @@ accessors, R7-MB; the file dies with the shim in Box 6.6),
   the **end-to-end** test of the same rule is `step::bullet_level_uses_owner_room_then_lowest_id`
   and belongs to Box 3.6 (not here — `step` does not exist yet).
 - **Explain**
-  - What:
-  - Why:
-  - Rust concepts:
-  - Watch out:
+  - What: new `simulation/src/world.rs` with `World` (`BTreeMap` players/bullets, private `PlayerState`), `new`/`with_map`, the full lifecycle, `snapshot`/`apply_snapshot`/`from_snapshot`, `tick`/`config`, `bullet_level`, the `level`/`level_at` fallback pair, `apply_correction`, and the wrapping bullet-id allocator. `lib.rs` declares `pub mod world;` and re-exports `World`, `step` and `snapshot`.
+  - Why: the adapters need one owned state value with no `&mut` view, so a snapshot is the only transfer/staging path. `spawn_bullet` dedupes with `entry(id).or_insert_with` because a re-applied reliable spawn is a no-op and there is no bullet-position packet to resync from.
+  - Rust concepts: `BTreeMap` for deterministic order (AC-7); `Option`/`let ... else`; `or_insert_with`; disjoint field borrows (`&mut world.players` + `&world.levels`) requiring the free `level_at` helper; `Copy` `RoomCoords` so phase 7 can drop a borrow before mutating bullets.
+  - Watch out: `respawn_player` preserves cooldowns/seq and removes only the victim's bullets; `teleport_player` preserves dir/cooldowns/seq/bullets. The fallback is `levels.get(y).and_then(|row| row.get(x)).unwrap_or(&levels[0][0])`, so `(255,255)` is stored verbatim but resolves to the origin. The inline tests reach the private helpers; the integration `tests/world.rs` mirrors the public half.
 
 #### Box 3.4 — `step` phases 1–3 (cooldowns → normalize → movement)
 
-- [ ] done
+- [x] done
 - **Acceptance**: `step(&mut World, &[InputFrame]) -> SimulationOutput` exists
   (`simulation/src/world.rs`, re-exported as `pub use world::step;` next to
   `World`, so `simulation::step` matches the Public API) and runs phase 1 (both cooldowns `saturating_sub(1)`, ascending player ID),
@@ -2265,14 +2267,14 @@ accessors, R7-MB; the file dies with the shim in Box 6.6),
   `step::unknown_and_duplicate_frames`, `determinism::permutation_invariance`
   (partial), `step::shoot_cooldown_is_five_ticks` (arming half) (D6, D7)
 - **Explain**
-  - What:
-  - Why:
-  - Rust concepts:
-  - Watch out:
+  - What: `step(world, &[InputFrame])` with phase 1 (`saturating_sub(1)` on both cooldowns, ascending id), phase 2 (stable sort by `player_id`, duplicate last-wins, unknown ids dropped, `is_newer_seq` bookkeeping for `last_input_seq`) and phase 3 (`Player::update(TICK_DT, level_at(...), input, &config)` ascending id, `shoot` ignored). Returns an empty `SimulationOutput` carrying the tick.
+  - Why: the deterministic core must have exactly one update path; `step` never sees a `dt`, clock or RNG. The `is_newer_seq` guard keeps `seq` metadata from moving physics and gives the adapter's ack path a single definition.
+  - Rust concepts: `sort_by_key` is stable for equal keys; `BTreeMap` insertion from the sorted frames gives last-wins without a second sort; disjoint field borrows let the loop hold `&mut world.players` while reading `&world.levels`/`&world.config`.
+  - Watch out: a missing frame still updates the player with `PlayerInput::default()` (gravity applies), but produces no ack. `last_input_seq` only advances when the frame's seq is newer, so a replayed stale seq cannot rewind it.
 
 #### Box 3.5 — `step` phases 4–6 (room changes → shots → hits/respawns)
 
-- [ ] done
+- [x] done
 - **Acceptance**: phase 4 resolves only frames with `room: Some(dir)` and
   cooldown 0, validates the **post-movement** rect with
   `RoomGraph::can_enter(..., &Config)`, teleports to the canonical entry via
@@ -2296,14 +2298,14 @@ accessors, R7-MB; the file dies with the shim in Box 6.6),
   room_change_then_death_respawns_to_origin, shoot_cooldown_is_five_ticks,
   bullet_id_wraps_and_scans_free_id}` (AC-19, scenarios 4–9)
 - **Explain**
-  - What:
-  - Why:
-  - Rust concepts:
-  - Watch out:
+  - What: phase 4 reads `room: Some(dir)` only when `room_change_cooldown == 0`, validates the post-movement rect via `room_graph.can_enter(..., &config)`, teleports through `World::teleport_player` to the canonical entry and arms the cooldown; a rejection arms the cooldown and emits the unchanged room/rect; a request during cooldown emits nothing. Phase 5 collects shoot requests ascending id, arms `shoot_cooldown_ticks`, resolves each with the hit-scan helper (victims ascending, same room, `solid_between`, strict `<` distance), allocates a global `bullet_id`, emits a spawn for hit (impact x) and miss (origin), persists only misses, and credits each victim once to the lowest shooter. Phase 6 calls `World::respawn_player` for every victim.
+  - Why: this reproduces the legacy server tick exactly while keeping hitscan damage at fire time and bullets cosmetic. Respawn is last so a death in the same tick as an accepted room change wins.
+  - Rust concepts: a local `ShootRequest` struct to snapshot the post-movement origin before any mutation; `Option::map_or`; borrowing `&world.players`/`&world.levels` for the hit scan and only then taking `&mut world.bullets`; the wrapping allocator loop that returns `None` after 65,536 occupied ids.
+  - Watch out: a shot is armed at 5 and not decremented this tick; hits must not persist a bullet; requests are processed ascending, so the first hit for a victim is the lowest shooter. The allocator skips occupied ids before the phase-7 drop, which is what makes `u16::MAX → 0` deterministic.
 
 #### Box 3.6 — `step` phases 7–9 (bullets → tick → output)
 
-- [ ] done
+- [x] done
 - **Acceptance**: phase 7 advances active bullets ascending `bullet_id` with
   `Bullet::update(TICK_DT, level)`. The level comes from
   `World::bullet_level` (owner's room → lowest-id player's room → deactivate),
@@ -2333,14 +2335,14 @@ accessors, R7-MB; the file dies with the shim in Box 6.6),
   all_floats_finite_after_10k}` (AC-11, **AC-15**, AC-18, **AC-20**, AC-22,
   D2, D9)
 - **Explain**
-  - What:
-  - Why:
-  - Rust concepts:
-  - Watch out:
+  - What: phase 7 snapshots the ascending bullet ids, resolves each room with `bullet_level` (owner → lowest-id player → `None`), calls `level_at(&world.levels, room)` and `Bullet::update(TICK_DT, level)`, deactivates a bullet with no resolved room, then drops every inactive bullet. Phase 8 is `wrapping_add(1)`; phase 9 builds `SimulationOutput` with the post-increment tick, one ack per applied frame, and every vector sorted (spawns by `bullet_id`, hits by `victim_id`, respawns, room changes by `player_id`).
+  - Why: bullets are cosmetic and ownerless only after a disconnect; resolving the room to a `Copy` `RoomCoords` first is what keeps the borrow checker happy across the mutable bullet update and avoids indexing `levels` directly (R7-MA).
+  - Rust concepts: collecting keys into a `Vec` to end the immutable borrow before `get_mut`; matching `Option` for the deactivate branch; `retain` for the drop; sorting a borrowed output slice in place; `wrapping_add` for the tick.
+  - Watch out: never index `world.levels[room.1][room.0]` — every lookup goes through the fallback helper. `SimulationOutput.tick` is the *post*-increment value. No logging or I/O in `step`; `format!` is test-only in the crate.
 
 #### Box 3.7 — Pure prediction and reconciliation
 
-- [ ] done
+- [x] done
 - **Acceptance**: `simulation/src/prediction.rs` holds `InputEntry` (no
   `shoot`), `InputRingBuffer` (64 slots, FIFO replay, evict oldest, drain by
   `is_newer_seq`), `PlayerCorrection`, and `reconcile`; declare
@@ -2357,14 +2359,14 @@ accessors, R7-MB; the file dies with the shim in Box 6.6),
   Replaying never spawns bullets and never requests rooms.
 - **Test**: `simulation/tests/prediction.rs` (whole table) (AC-25, D7)
 - **Explain**
-  - What:
-  - Why:
-  - Rust concepts:
-  - Watch out:
+  - What: new `simulation/src/prediction.rs` with `InputEntry` (no `shoot`), the 64-slot `InputRingBuffer` (FIFO replay, oldest eviction, wrapping `drain_acknowledged`), `PlayerCorrection` and `reconcile`. `reconcile` runs stale check → ack update → `World::apply_correction` (solid guard through `World::level`) → drain → FIFO replay as `step` frames with `shoot = false`/`room = None` → returns the ack.
+  - Why: client prediction must converge to the server without ever inventing bullets or rooms. `apply_correction` lives on `World` because the fields are private; it returns `false` for a solid correction but reconciliation still drains and replays.
+  - Rust concepts: `[Option<InputEntry>; 64]` with `head`/`len` arithmetic; an `impl Iterator<Item = &InputEntry>` borrowing `self`; `is_newer_seq` for the wrapping drain; a collected `Vec` to rebuild the ring; `Copy` entries.
+  - Watch out: `last_acked_seq` starts at `u16::MAX` ("no ack yet") — an initial `0` would make an ack of `0` compare equal and be treated as stale (`is_newer_seq(0, 0) == false`). The tick-advance test was corrected to that initial value. Replay must never carry `shoot`/`room`; the solid guard must not skip the ack/drain.
 
 #### Box 3.8 — Parity replay + the `e2e` imports that can move now
 
-- [ ] done
+- [x] done
 - **Acceptance**: `simulation/tests/parity.rs` replays each fixture script
   against `World::new(Config::default())` staged via `apply_snapshot`, reading
   them from `PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")`
@@ -2404,14 +2406,14 @@ accessors, R7-MB; the file dies with the shim in Box 6.6),
   above is the source of truth and its 3.8 row says so.
 - **Test**: `simulation/tests/parity.rs` (all ten), `cargo test -p e2e` (AC-30)
 - **Explain**
-  - What:
-  - Why:
-  - Rust concepts:
-  - Watch out:
+  - What: completed `simulation/tests/parity.rs` with the anchored fixture loader, replay through `World::new` + `apply_snapshot`, formatted state/event comparison, ten recorded per-scenario FNV-1a digests, and the `# transition_tick` canonical-entry check. Marked `src/entities/{player,bullet}.rs` as intentionally diverged from `game` after Box 3.2. Fixed two comparison bugs: the canonical-entry indices (room is token 6, room cooldown 9) and a rejected room response's `pos` (legacy pre-tick vs `step` post-movement, bounded like the other one-tick deltas). Documented deviation 4 in `fixtures/README.md`.
+  - Why: the fixtures are the fixed legacy oracle (AC-30); the line comparison proves behavior and the digests lock the encoding byte-for-byte without re-recording anything. The `e2e` imports that do not cross a `game`-typed API were already moved by the tester's RED commit (`simulation::config`, `fixed_timestep`, `room_graph::Direction`); `game::state_machine` deliberately stays until Box 7.6.
+  - Rust concepts: reading through `PathBuf::from(env!("CARGO_MANIFEST_DIR"))`; splitting a text line into `|` sections and whitespace tokens; `BTreeMap`/`BTreeSet` fixture state; exact `{:.6}` text where parity is required and parsed `f32` + tolerance where the legacy tick order legitimately differs; FNV-1a with `wrapping_mul`.
+  - Watch out: only the documented tolerances may drift — accepted room entries stay exact and `recorded_from` is never compared. `e2e` already depends on `metroidvania-simulation` from the RED commit; do not move `game::maps::Map`, `game::entities::bullet::Bullet` or `game::state_machine::{AppState,AppEvent}` until their boxes (5.1/7.6).
 
 #### Box 3.9 — Sub-gate 3a
 
-- [ ] done
+- [x] done
 - **Acceptance**: `cargo test -p metroidvania-simulation`,
   `cargo test --workspace`, `cargo fmt --check --all`,
   `cargo clippy --all-targets --workspace -- -D warnings`, purity job green,
@@ -2419,10 +2421,10 @@ accessors, R7-MB; the file dies with the shim in Box 6.6),
   run the game unchanged.
 - **Test**: workspace gate + parity (AC-30)
 - **Explain**
-  - What:
-  - Why:
-  - Rust concepts:
-  - Watch out:
+  - What: ran `cargo test -p metroidvania-simulation` (all targets: 168 tests including the 10 parity scenarios), `cargo test --workspace --locked` (421 passed, 4 ignored), `cargo fmt --check --all`, and `cargo clippy --all-targets --all-features --workspace --locked -- -D warnings` (clean). `ServerWorld` and the client `World` still run the game; nothing was deleted.
+  - Why: the sub-gate proves the new deterministic core coexists with the legacy paths and that the fixtures are a real gate, not a transcription.
+  - Rust concepts: workspace-wide cargo invocations; `--locked` reproducibility; `--all-targets` including integration tests and the recorder; `--all-features` for feature-unified builds.
+  - Watch out: the recorder is `#[ignore]`d and write-once; never run it to "fix" parity. `server/tests/record_parity_fixtures.rs` and the two `ServerWorld` accessors are deleted in Boxes 4.1/6.6.
 
 ### Task 4 — Server switches to `World`/`step` (Phase 3b)
 
