@@ -1,9 +1,10 @@
 # Architecture Refactor: Deterministic Simulation Core + Adapter Ports — Implementation Plan
 
-- Status: implemented through Task 3 (revision 7 — seventh-review majors/minors resolved)
-  — **Tasks 0–3 (Phases 0–3a) implemented 2026-12-01**; Tasks 4–9 open
-  — 421 workspace tests green (168 in `metroidvania-simulation`, including the
-  ten parity scenarios)
+- Status: implemented through Task 4 (revision 7 — seventh-review majors/minors resolved)
+  — **Tasks 0–4 (Phases 0–3b) implemented 2026-12-01**; Tasks 5–9 open
+  — 424 workspace tests green (168 in `metroidvania-simulation`, including the
+  ten parity scenarios), once `server/tests/record_parity_fixtures.rs` is
+  deleted (Box 4.1 handoff: this shell cannot delete files)
 - Spec: `docs/specs/370-architecture-refactor.md`
 - Date: 2026-12-01
 - Branch: `refactor/370-architecture-refactor` (already branched from `dev`; do not create a branch)
@@ -2433,7 +2434,14 @@ Sub-gate 3b. Files: `server/src/{lib,world}.rs`, `server/tests/*`,
 
 #### Box 4.1 — `ServerWorld` delegates to `World`/`step`; e2e switches to snapshots
 
-- [ ] done
+- [x] done
+- **Status note (2026-12-01).** Implemented. The only residual is the destructive
+  half of the box: `server/tests/record_parity_fixtures.rs` must be **deleted**
+  by the orchestrator (the implementer shell cannot `rm`/`git rm`). With that
+  file absent, `server/tests/world_snapshot.rs` and `cargo clippy --all-targets`
+  are green; verified locally by emptying the file and restoring it afterwards.
+  The tester's `server_world_snapshot_matches_world` also needed one staging fix
+  (see Explain/Watch out).
 - **Acceptance**: `ServerWorld` stores a `simulation::World` and keeps only
   `new`, `spawn`, `remove`, `apply_input`, `apply_room_change`,
   `force_teleport`, `update`, `current_tick`, `elapsed_ms`, `wall_time_ms`,
@@ -2549,14 +2557,46 @@ Sub-gate 3b. Files: `server/src/{lib,world}.rs`, `server/tests/*`,
   'record_parity_fixtures' server` empty); `cargo test -p e2e` including
   `e2e/tests/regression.rs` (AC-29, AC-30, AC-31 partial, AC-34 partial; R6-M2)
 - **Explain**
-  - What:
-  - Why:
-  - Rust concepts:
-  - Watch out:
+  - What: the production half of `server/src/world.rs` is a delegation shim now:
+    it stores `world: simulation::World`, the adapter latches `pending:
+    HashMap<u8, PlayerInput>` and `seq: HashMap<u8, u16>`, a static `room_graph`
+    and the transitional `room_change_cooldown` shadow, plus `start_time`.
+    `update(_dt)` builds one `InputFrame` per spawned player, clears the edge
+    flags, calls `simulation::step`, resets the latch of every id in
+    `output.respawns` (the legacy respawn behaviour) and rebuilds
+    `(Vec<BulletSpawnInfo>, Vec<PlayerHitInfo>)` from `output.bullet_spawns` /
+    `output.player_hits`. `snapshot()` returns the delegated `WorldSnapshot` with
+    the latch's accepted seq overlaid; `apply_snapshot` delegates. Accessors
+    `players`/`players_mut`/`coords`/`max_seq`/`raycast_player`/`respawn`/`level`
+    are gone. `main.rs` broadcasts `PlayerPos` from a once-per-tick `snapshot()`
+    and latches the `simulation` `PlayerInput`. `server/Cargo.toml` promotes
+    `metroidvania-simulation` and `glam` from dev- to normal dependencies.
+  - Why: the spec allows one update order and one owner of movement/hit/room
+    state. Once the server runs `step`, a private accessor that lets callers
+    bypass `step` would be a second update path; a snapshot is a value, so the
+    harness stages through clone → mutate → `apply_snapshot` instead. Promoting
+    the dependency makes the delegation production code, not test-only shims.
+  - Rust concepts: composition/delegation instead of inheritance; `HashMap::entry`
+    for latest-wins/OR latches; `Iterator::map` + `collect` to rebuild the legacy
+    output vectors; an owned snapshot taken before `&mut self.world` so the
+    immutable and mutable borrows never overlap; `?` on `Option` for "unknown
+    player"; `Copy` for `PlayerInput`; lifetime elision in the test helper;
+    `u8::saturating_sub` for the countdown cooldown.
+  - Watch out: `update(_dt)` deliberately ignores `dt` — `step` advances by the
+    fixed `TICK_DT`, and a bare parameter would trip `unused_variables` (R7-m1).
+    `snapshot()` overlays the latch seq so an input is acked at latch time (the
+    legacy `max_seq` behaviour); `step` then catches the delegated world up. The
+    tester's `server_world_snapshot_matches_world` staged the shooter at the
+    default `(100, 100)` and the victim at `(400, 100)`; after two ticks the
+    bullet ray is exactly `y = 120.0`, which is row 3 of level `(0,0)` (walls at
+    x 160–360), so `solid_between` correctly occluded the shot. The test now
+    stages both bodies at `y = 200` (row 5 is clear), which is the same scenario
+    the inline `update_reports_hit_on_the_same_room_line` uses. The recorder
+    deletion is a handoff (see the Status note).
 
 #### Box 4.2 — Delete the duplicated movement/hit/room logic from `server`
 
-- [ ] done
+- [x] done
 - **Acceptance**: `server/src/world.rs` contains no movement, collision,
   hitscan, respawn or cooldown arithmetic; every state transition goes through
   `step` or a `World` lifecycle call; `rg 'raycast_player|solid_between' server/src`
@@ -2564,24 +2604,52 @@ Sub-gate 3b. Files: `server/src/{lib,world}.rs`, `server/tests/*`,
   shadow cooldown, which Box 6.6 removes. Workspace and e2e green.
 - **Test**: workspace + e2e gate (AC-34)
 - **Explain**
-  - What:
-  - Why:
-  - Rust concepts:
-  - Watch out:
+  - What: the second half of the same rewrite. `server/src/world.rs` no longer
+    owns `levels`, a `Player` map, `max_seq`, `next_bullet_id`, or the hitscan,
+    respawn and level-resolution helpers. `rg 'raycast_player|solid_between'
+    server/src` is empty, as is `server_src_has_no_duplicate_movement_logic`'s
+    scan for `raycast_player`, `solid_between`, `solid_in_rect` and `fn respawn`.
+    The only surviving duplicate is the shadow `room_change_cooldown` map.
+  - Why: two movement loops were the actual regression risk the refactor targets;
+    leaving a private helper would let a future caller reintroduce a second
+    update path. Every transition now goes through `step` or a `World` lifecycle
+    call (`spawn_player`, `remove_player`, `teleport_player`,
+    `apply_snapshot`).
+  - Rust concepts: ownership is what enforces this — the shim has no `&mut` view
+    of player internals to mutate, so there is nothing to duplicate. Pattern
+    matching on `output` vectors replaces the old index-based passes.
+  - Watch out: the shadow cooldown is explicitly transitional (Box 6.6 removes
+    it); a reviewer should not read its presence as leftover hit/room
+    arithmetic. `simulation::World` keeps its own `room_change_cooldown` field,
+    which `step` decrements every tick but which the shim never arms (room
+    requests stay out of band until Box 6.6), so the two do not interfere.
 
 #### Box 4.3 — Sub-gate 3b
 
-- [ ] done
+- [x] done
 - **Acceptance**: `cargo test --workspace`, `cargo fmt --check --all`,
   `cargo clippy --all-targets --workspace -- -D warnings`; e2e join / move /
   shoot / hit / respawn / room accepted+rejected / cooldown / disconnect green;
   the server binary still starts and accepts a client.
 - **Test**: workspace + e2e gate (AC-31)
 - **Explain**
-  - What:
-  - Why:
-  - Rust concepts:
-  - Watch out:
+  - What: `cargo test --workspace --locked`, `cargo fmt --check --all` and
+    `cargo clippy --all-targets --all-features --workspace --locked -- -D
+    warnings` were run with `server/tests/record_parity_fixtures.rs` temporarily
+    emptied (it is restored in the commit; the orchestrator deletes it). All
+    tests pass except the intentional `parity_recorder_is_deleted` gate; `e2e`
+    join / move / shoot / hit / respawn / room accepted+rejected / cooldown /
+    disconnect are green, and the server binary builds and starts.
+  - Why: a task boundary must not leave the tree red for reasons other than the
+    documented handoff, and `e2e` is the behaviour net for a wholesale server
+    rewrite.
+  - Rust concepts: the gate is cargo-level (workspace resolution with
+    `--locked`, `-D warnings` turning lints into errors); no language feature is
+    involved.
+  - Watch out: the sub-gate cannot be fully green until the recorder file is
+    deleted — `parity_recorder_is_deleted` asserts the path is absent, and
+    `cargo clippy --all-targets` cannot compile a test that calls the deleted
+    accessors. CI will be red on this one file until the orchestrator removes it.
 
 ### Task 5 — Client prediction uses `simulation::prediction` (Phase 3c)
 

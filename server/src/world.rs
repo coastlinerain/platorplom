@@ -1,10 +1,21 @@
-use game::config::ROOM_CHANGE_COOLDOWN_TICKS;
-use game::entities::player::{Player, PlayerInput};
-use game::level::Level;
-use game::maps::Map;
-use game::rect::Rect;
-use game::room_graph::{Direction, RoomCoords, RoomGraph};
+//! Transitional server shim (deleted in Box 6.6).
+//!
+//! `ServerWorld` keeps the legacy adapter-shaped surface (`spawn`, `apply_input`,
+//! `update`, room changes) while every state transition runs through
+//! `simulation::World` / `simulation::step`. The input latches (`pending`,
+//! `seq`) and the room-change shadow cooldown stay here because they are adapter
+//! concerns, not simulation state; a snapshot is the only read path.
+
 use std::collections::HashMap;
+
+use glam::Vec2;
+use simulation::config::Config;
+use simulation::entities::player::PlayerInput;
+use simulation::input::InputFrame;
+use simulation::rect::Rect;
+use simulation::room_graph::{Direction, RoomCoords, RoomGraph};
+use simulation::snapshot::WorldSnapshot;
+use simulation::{World, step};
 
 #[derive(Debug)]
 pub struct BulletSpawnInfo {
@@ -34,85 +45,67 @@ pub struct RoomChangeInfo {
 }
 
 pub struct ServerWorld {
-    players: HashMap<u8, Player>,
+    /// The delegated deterministic core: the only place state advances.
+    world: World,
+    /// Latest-wins held flags plus OR-latched edges per player, consumed by
+    /// `update` and rebuilt into one `InputFrame` per tick.
     pending: HashMap<u8, PlayerInput>,
-    coords: HashMap<u8, RoomCoords>,
-    levels: Vec<Vec<Level>>,
-    max_seq: HashMap<u8, u16>,
-    shoot_cooldown: HashMap<u8, u8>,
+    /// Highest accepted input sequence per player; `step` copies it into
+    /// `last_input_seq` through the `InputFrame`.
+    seq: HashMap<u8, u16>,
+    /// Static door data for the out-of-band room-change validation (R7-m3):
+    /// `simulation::World` exposes only `tick()`/`config()`, so the shim keeps
+    /// its own graph (deleted with the shim in Box 6.6).
     room_graph: RoomGraph,
+    /// Transitional shadow cooldown, a countdown not a flag (R5-I): armed on
+    /// every answered room request, decremented once per `update`. Never enters
+    /// `simulation::World`; deleted in Box 6.6.
     room_change_cooldown: HashMap<u8, u8>,
-    next_bullet_id: u16,
-    // NEW: Phase 2f - server clock for synchronization
-    current_tick: u64,
     start_time: std::time::Instant,
 }
 
 impl ServerWorld {
     pub fn new() -> Self {
-        let map_data = Map::new();
-
-        let levels: Vec<Vec<Level>> = map_data
-            .grids
-            .into_iter()
-            .zip(map_data.data)
-            .map(|(grid_row, data_row)| {
-                grid_row
-                    .into_iter()
-                    .zip(data_row)
-                    .map(|(grid, data)| Level::new(grid, data))
-                    .collect()
-            })
-            .collect();
-
         Self {
-            players: HashMap::new(),
+            world: World::new(Config::default()),
             pending: HashMap::new(),
-            coords: HashMap::new(),
-            levels,
-            max_seq: HashMap::new(),
-            shoot_cooldown: HashMap::new(),
+            seq: HashMap::new(),
             room_graph: RoomGraph::new(),
             room_change_cooldown: HashMap::new(),
-            next_bullet_id: 0,
-            current_tick: 0,
             start_time: std::time::Instant::now(),
         }
     }
 
     pub fn spawn(&mut self, id: u8) {
-        self.players.insert(id, Player::new(id));
+        self.world.spawn_player(id);
         self.pending.insert(id, PlayerInput::default());
-        self.coords.insert(id, (0, 0));
-        self.max_seq.insert(id, 0);
+        self.seq.insert(id, 0);
         self.room_change_cooldown.insert(id, 0);
     }
 
     pub fn remove(&mut self, id: u8) {
-        self.players.remove(&id);
+        self.world.remove_player(id);
         self.pending.remove(&id);
-        self.coords.remove(&id);
-        self.max_seq.remove(&id);
+        self.seq.remove(&id);
         self.room_change_cooldown.remove(&id);
     }
 
-    /// Applies movement/shoot input. Room membership is deliberately absent:
-    /// `coords` is mutated only by server-controlled paths (`spawn`, `remove`,
-    /// `respawn`, `force_teleport`, `apply_room_change`).
+    /// Applies movement/shoot input to the per-player latch.
+    ///
+    /// Held flags overwrite (latest wins), edge flags OR-accumulate until the
+    /// next `update` consumes them, and only a newer `seq` replaces the acked
+    /// one. Room membership is deliberately absent: rooms change only through
+    /// `spawn`, `force_teleport` and `apply_room_change`.
     pub fn apply_input(&mut self, id: u8, input: PlayerInput, seq: u16) {
         let pending = self.pending.entry(id).or_default();
 
-        // Held flags overwrite (latest-wins)
         pending.move_left = input.move_left;
         pending.move_right = input.move_right;
-
-        // Edge flags OR-accumulate (latched until consumed by update)
         pending.jump |= input.jump;
         pending.shoot |= input.shoot;
 
-        // Track the highest received sequence number.
-        let current = self.max_seq.entry(id).or_insert(0);
-        if game::is_newer_seq(seq, *current) {
+        let current = self.seq.entry(id).or_insert(0);
+        if simulation::is_newer_seq(seq, *current) {
             *current = seq;
         }
     }
@@ -120,63 +113,49 @@ impl ServerWorld {
     /// Validates and applies a client room-change request.
     ///
     /// Returns `None` only for an unknown player (no state, no response) or
-    /// while the per-player cooldown is active (the request is silently
-    /// dropped, so a client gets at most one response per window). A rejection
-    /// returns `Some` with the unchanged authoritative room/position, mutates
-    /// nothing, and arms the cooldown; an acceptance teleports to the door's
-    /// canonical entry and arms the cooldown too.
+    /// while the shadow cooldown is active (the request is silently dropped, so
+    /// a client gets at most one response per window). A rejection returns
+    /// `Some` with the unchanged authoritative room/position, mutates nothing,
+    /// and arms the cooldown; an acceptance teleports through
+    /// `World::teleport_player` (which resolves the target level with the
+    /// out-of-range fallback, R7-MA) and arms the cooldown too.
     pub fn apply_room_change(&mut self, id: u8, direction: Direction) -> Option<RoomChangeInfo> {
-        let from = self.coords.get(&id).copied().unwrap_or((0, 0));
+        // The requester's room and rect come from the snapshot; `coords()` is
+        // deleted and a snapshot is the only read path (R6-m3).
+        let snapshot = self.world.snapshot();
+        let player = snapshot.players.iter().find(|player| player.id == id)?;
+        let from = player.room;
+        let current_pos = (player.pos.x, player.pos.y);
+        let player_rect = Rect::new(player.pos.x, player.pos.y, player.w, player.h);
 
-        let (player_rect, w, h) = {
-            let player = self.players.get(&id)?;
-            (
-                Rect::new(player.pos.x, player.pos.y, player.w, player.h),
-                player.w,
-                player.h,
-            )
-        };
-        let rejection = |room: RoomCoords, pos: (f32, f32)| RoomChangeInfo {
-            accepted: false,
-            room,
-            pos,
-        };
-        let current_pos = (player_rect.x, player_rect.y);
-
-        // Cooldown: rate-limit every response so a modified client cannot
-        // ping-pong its room (or farm rejections) at packet rate.
+        // Rate-limit every response so a modified client cannot ping-pong its
+        // room (or farm rejections) at packet rate.
         if self.room_change_cooldown.get(&id).copied().unwrap_or(0) > 0 {
             return None;
         }
 
-        // Connectivity + authoritative position-at-door.
-        if !self.room_graph.can_enter(from, direction, player_rect) {
-            // A rejection is one response for this window: arm before replying.
-            self.room_change_cooldown
-                .insert(id, ROOM_CHANGE_COOLDOWN_TICKS);
-            return Some(rejection(from, current_pos));
+        let armed = self.world.config().room_change_cooldown_ticks;
+
+        // Connectivity + authoritative position-at-door, validated against the
+        // shim's own static graph and the delegated config (R7-m3).
+        if !self
+            .room_graph
+            .can_enter(from, direction, player_rect, self.world.config())
+        {
+            self.room_change_cooldown.insert(id, armed);
+            return Some(RoomChangeInfo {
+                accepted: false,
+                room: from,
+                pos: current_pos,
+            });
         }
 
         // `can_enter` guarantees a door for `(from, direction)`; avoid `unwrap`.
-        let Some(door) = self.room_graph.door(from, direction) else {
-            return Some(rejection(from, current_pos));
-        };
+        let door = self.room_graph.door(from, direction)?;
 
-        let entry_rect = Rect::new(door.entry.0, door.entry.1, w, h);
-        let grounded = self.level(door.target).grounded(entry_rect);
-
-        self.coords.insert(id, door.target);
-        if let Some(player) = self.players.get_mut(&id) {
-            player.pos.x = door.entry.0;
-            player.pos.y = door.entry.1;
-            player.vel.x = 0.0;
-            player.vel.y = 0.0;
-            player.grounded = grounded;
-            // `dir`, `bullets`, `pending`, `shoot_cooldown` and `max_seq` are
-            // intentionally preserved: this is a room change, not a respawn.
-        }
-        self.room_change_cooldown
-            .insert(id, ROOM_CHANGE_COOLDOWN_TICKS);
+        self.world
+            .teleport_player(id, door.target, Vec2::new(door.entry.0, door.entry.1));
+        self.room_change_cooldown.insert(id, armed);
 
         Some(RoomChangeInfo {
             accepted: true,
@@ -188,246 +167,93 @@ impl ServerWorld {
     /// Server-forced teleport that bypasses `can_enter` and the cooldown.
     ///
     /// Used by join/respawn/test setup only; no packet reaches it. No-op for an
-    /// unspawned id so it never creates a phantom coord.
+    /// unspawned id so it never creates a phantom coord, and the target level is
+    /// resolved with the out-of-range fallback (R7-MA).
     pub fn force_teleport(&mut self, id: u8, room: RoomCoords, pos: (f32, f32)) {
-        let Some((w, h)) = self.players.get(&id).map(|p| (p.w, p.h)) else {
-            return;
-        };
-
-        let grounded = self.level(room).grounded(Rect::new(pos.0, pos.1, w, h));
-
-        self.coords.insert(id, room);
-        if let Some(player) = self.players.get_mut(&id) {
-            player.pos.x = pos.0;
-            player.pos.y = pos.1;
-            player.vel.x = 0.0;
-            player.vel.y = 0.0;
-            player.grounded = grounded;
-        }
-    }
-
-    /// Level for a room, with the historical `.get()` fallback so an
-    /// out-of-range forced room cannot index-panic.
-    fn level(&self, room: RoomCoords) -> &Level {
-        self.levels
-            .get(room.1 as usize)
-            .and_then(|row| row.get(room.0 as usize))
-            .unwrap_or(&self.levels[0][0])
+        self.world
+            .teleport_player(id, room, Vec2::new(pos.0, pos.1));
     }
 
     /// Runs one authoritative tick.
+    ///
     /// Returns the `BulletSpawnInfo`s for accepted shots and the
-    /// `PlayerHitInfo`s for kills detected this tick. Victims are respawned
-    /// before this returns, so callers only need to broadcast the deaths.
-    pub fn update(&mut self, dt: f32) -> (Vec<BulletSpawnInfo>, Vec<PlayerHitInfo>) {
-        // One tick of room-change cooldown per player; `saturating_sub` keeps a
-        // zeroed cooldown at zero.
+    /// `PlayerHitInfo`s for kills detected this tick, rebuilt from the
+    /// `SimulationOutput` so the wire shape is unchanged. Victims are respawned
+    /// by `step` before this returns, so callers only broadcast the deaths.
+    ///
+    /// The `dt` argument is ignored on purpose (R7-m1): `step` always advances
+    /// by the fixed `TICK_DT`.
+    pub fn update(&mut self, _dt: f32) -> (Vec<BulletSpawnInfo>, Vec<PlayerHitInfo>) {
+        // One tick of shadow room-change cooldown per player; `saturating_sub`
+        // keeps a zeroed cooldown at zero.
         for cooldown in self.room_change_cooldown.values_mut() {
             *cooldown = cooldown.saturating_sub(1);
         }
 
-        let mut bullet_spawns = Vec::new();
+        // One `InputFrame` per spawned player: held flags from the latch, the
+        // highest accepted seq. Room changes stay out of band in this box, so
+        // `room` is always `None`.
+        let snapshot = self.world.snapshot();
+        let frames: Vec<InputFrame> = snapshot
+            .players
+            .iter()
+            .map(|player| {
+                let pending = self.pending.get(&player.id).copied().unwrap_or_default();
+                InputFrame {
+                    player_id: player.id,
+                    seq: self.seq.get(&player.id).copied().unwrap_or(0),
+                    move_left: pending.move_left,
+                    move_right: pending.move_right,
+                    jump: pending.jump,
+                    shoot: pending.shoot,
+                    room: None,
+                }
+            })
+            .collect();
 
-        // First pass: update all players, collect shoot requests
-        struct ShootRequest {
-            player_id: u8,
-            spawn_x: f32,
-            spawn_y: f32,
-            dir: f32,
-            player_seq: u16,
-        }
-        let mut shoot_requests = Vec::new();
-
-        for (&id, player) in &mut self.players {
-            let (cx, cy) = self.coords.get(&id).copied().unwrap_or((0, 0));
-
-            // Row-major: levels[row_y][col_x]. Client-trusted coords use `.get()`
-            // fallback so a bogus (255,255) does not index-panic the server.
-            let level = self
-                .levels
-                .get(cy as usize)
-                .and_then(|row| row.get(cx as usize))
-                .unwrap_or(&self.levels[0][0]);
-
-            let pending = self.pending.entry(id).or_default();
-
-            // Build the input for this tick: held flags from the accumulator,
-            // jump from the accumulator, shoot forced false (server never spawns
-            // bullets — D6).
-            let input = PlayerInput {
-                move_left: pending.move_left,
-                move_right: pending.move_right,
-                jump: pending.jump,
-                shoot: false,
-            };
-
-            player.update(dt, level, &input);
-
-            // Clear latched edge flags now that they've been consumed.
+        // Edge flags are consumed by exactly one tick; the next input packet
+        // re-latches them.
+        for pending in self.pending.values_mut() {
             pending.jump = false;
-
-            // If shoot was latched and cooldown is expired, queue for processing.
-            let cd = self.shoot_cooldown.entry(id).or_insert(0);
-            if pending.shoot && *cd == 0 {
-                let player_seq = self.max_seq.get(&id).copied().unwrap_or(0);
-
-                shoot_requests.push(ShootRequest {
-                    player_id: id,
-                    spawn_x: player.pos.x + player.w / 2.0,
-                    spawn_y: player.pos.y + player.h / 2.0,
-                    dir: player.dir,
-                    player_seq,
-                });
-
-                *cd = 5; // ~83 ms cooldown at 60 Hz
-            }
-            if *cd > 0 {
-                *cd -= 1;
-            }
             pending.shoot = false;
         }
 
-        // Second pass: resolve shots against the post-movement positions.
-        //
-        // `self.players` is a `HashMap`, so sort first: this makes bullet-id
-        // assignment deterministic and credits a multi-shooter victim to the
-        // lowest shooter id.
-        //
-        // Hit tests see this tick's post-movement positions. Respawns are
-        // applied only after the loop, so a victim cannot be teleported
-        // mid-pass or hit twice in the same tick. A victim that also shot this
-        // tick still fires (its `ShootRequest` already exists).
-        shoot_requests.sort_by_key(|r| r.player_id);
+        let output = step(&mut self.world, &frames);
 
-        let mut player_hits: Vec<PlayerHitInfo> = Vec::new();
-
-        for req in shoot_requests {
-            let hit = self.raycast_player(req.player_id, req.spawn_x, req.spawn_y, req.dir);
-
-            let bullet_id = self.next_bullet_id;
-            self.next_bullet_id = self.next_bullet_id.wrapping_add(1);
-            bullet_spawns.push(BulletSpawnInfo {
-                bullet_id,
-                // On a hit the bullet starts at the impact x (owner decision);
-                // on a miss it keeps the historical origin spawn.
-                x: hit.map_or(req.spawn_x, |(_, hit_x)| hit_x),
-                y: req.spawn_y,
-                dir: req.dir,
-                owner_id: req.player_id,
-                seq: req.player_seq,
-            });
-
-            if let Some((victim_id, _)) = hit {
-                // First shot in ascending shooter-id order wins; at most one
-                // death per victim per tick.
-                if !player_hits.iter().any(|h| h.victim_id == victim_id) {
-                    player_hits.push(PlayerHitInfo {
-                        shooter_id: req.player_id,
-                        victim_id,
-                    });
-                }
-            }
+        // A death drops the victim's held input, exactly as the legacy
+        // server-side respawn did. `step` preserves the cooldowns and seq.
+        for victim in &output.respawns {
+            self.pending.insert(*victim, PlayerInput::default());
         }
 
-        for hit in &player_hits {
-            self.respawn(hit.victim_id);
-        }
-
-        self.current_tick += 1;
-        (bullet_spawns, player_hits)
-    }
-
-    /// Casts a horizontal hitscan from the shooter's bullet origin and returns
-    /// the closest other player in the same room that is not behind a wall, as
-    /// `(victim_id, hit_x)`.
-    fn raycast_player(
-        &self,
-        shooter_id: u8,
-        spawn_x: f32,
-        spawn_y: f32,
-        dir: f32,
-    ) -> Option<(u8, f32)> {
-        let shooter_room = self.coords.get(&shooter_id).copied().unwrap_or((0, 0));
-        let level = self
-            .levels
-            .get(shooter_room.1 as usize)
-            .and_then(|row| row.get(shooter_room.0 as usize))
-            .unwrap_or(&self.levels[0][0]);
-
-        // Ascending victim-id iteration plus a strict `<` tie-break keeps the
-        // lower id on an exact distance tie.
-        let mut victims: Vec<u8> = self
-            .players
-            .keys()
-            .copied()
-            .filter(|&id| id != shooter_id)
-            .filter(|id| self.coords.get(id).copied().unwrap_or((0, 0)) == shooter_room)
+        let shots = output
+            .bullet_spawns
+            .iter()
+            .map(|spawn| BulletSpawnInfo {
+                bullet_id: spawn.bullet_id,
+                x: spawn.x,
+                y: spawn.y,
+                dir: spawn.dir,
+                owner_id: spawn.owner_id,
+                seq: spawn.seq,
+            })
             .collect();
-        victims.sort_unstable();
 
-        let mut best: Option<(u8, f32, f32)> = None; // (victim_id, distance, hit_x)
+        let hits = output
+            .player_hits
+            .iter()
+            .map(|hit| PlayerHitInfo {
+                shooter_id: hit.shooter_id,
+                victim_id: hit.victim_id,
+            })
+            .collect();
 
-        for victim_id in victims {
-            let Some(victim) = self.players.get(&victim_id) else {
-                continue;
-            };
-
-            let cx = victim.pos.x + victim.w / 2.0;
-            let cy = victim.pos.y + victim.h / 2.0;
-            let left = cx - victim.w / 2.0;
-            let right = cx + victim.w / 2.0;
-
-            // Inclusive vertical overlap with the ray `y = spawn_y`.
-            if spawn_y < cy - victim.h / 2.0 || spawn_y > cy + victim.h / 2.0 {
-                continue;
-            }
-
-            let (near_edge, far_edge) = if dir >= 0.0 {
-                (left, right)
-            } else {
-                (right, left)
-            };
-            let d_near = (near_edge - spawn_x) * dir;
-            let d_far = (far_edge - spawn_x) * dir;
-
-            // Whole rect is behind the origin.
-            if d_far < 0.0 {
-                continue;
-            }
-
-            // Overlapping the victim clamps to distance 0 → hit at the origin.
-            let distance = d_near.max(0.0);
-            let hit_x = spawn_x + dir * distance;
-
-            if level.solid_between(spawn_x, hit_x, spawn_y) {
-                continue;
-            }
-
-            let replace = match best {
-                Some((_, best_distance, _)) => distance < best_distance,
-                None => true,
-            };
-            if replace {
-                best = Some((victim_id, distance, hit_x));
-            }
-        }
-
-        best.map(|(victim_id, _, hit_x)| (victim_id, hit_x))
-    }
-
-    /// Resets a slain player to the canonical spawn and drops its held input.
-    /// `shoot_cooldown` and `max_seq` are intentionally left untouched.
-    fn respawn(&mut self, id: u8) {
-        if let Some(player) = self.players.get_mut(&id) {
-            *player = Player::new(id);
-        }
-        self.coords.insert(id, (0, 0));
-        self.pending.insert(id, PlayerInput::default());
+        (shots, hits)
     }
 
     /// Get current server tick number.
     pub fn current_tick(&self) -> u64 {
-        self.current_tick
+        self.world.tick()
     }
 
     /// Get elapsed time since server start in milliseconds.
@@ -440,35 +266,49 @@ impl ServerWorld {
     pub fn wall_time_ms(&self) -> u64 {
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
+            .unwrap_or_default()
             .as_millis() as u64
     }
 
-    pub fn players(&self) -> &HashMap<u8, Player> {
-        &self.players
+    /// The whole dynamic state as a value. The latch's accepted seq is overlaid
+    /// so a client sees its input acknowledged as soon as the server latches it
+    /// (the legacy `max_seq` behaviour); `step` catches the delegated world up on
+    /// the next `update`.
+    pub fn snapshot(&self) -> WorldSnapshot {
+        let mut snapshot = self.world.snapshot();
+        for player in &mut snapshot.players {
+            if let Some(&seq) = self.seq.get(&player.id) {
+                player.last_input_seq = seq;
+            }
+        }
+        snapshot
     }
 
-    pub fn players_mut(&mut self) -> &mut HashMap<u8, Player> {
-        &mut self.players
+    /// Replace the delegated world's dynamic state (F-B2/R4-B2).
+    ///
+    /// This is the only staging write path once `players_mut` is deleted: the
+    /// e2e harness clones `snapshot()`, mutates one `PlayerSnapshot` and applies
+    /// it back. `tick`, the bullet allocator and every other player come from
+    /// the clone, so staging stays local.
+    pub fn apply_snapshot(&mut self, snapshot: &WorldSnapshot) {
+        self.world.apply_snapshot(snapshot);
     }
 
-    pub fn coords(&self) -> &HashMap<u8, (u8, u8)> {
-        &self.coords
-    }
-
-    pub fn max_seq(&self) -> &HashMap<u8, u16> {
-        &self.max_seq
-    }
-
-    /// Read-only view of one player's shoot cooldown (R7-MB). The recorder in
-    /// `server/tests/record_parity_fixtures.rs` runs as an integration test and
-    /// cannot see the private map; this accessor dies with the shim in Box 6.6.
+    /// Read-only view of one player's shoot cooldown (R7-MB), read from the
+    /// delegated world. Deleted with the shim in Box 6.6.
     pub fn shoot_cooldown(&self, id: u8) -> u8 {
-        self.shoot_cooldown.get(&id).copied().unwrap_or(0)
+        self.world
+            .snapshot()
+            .players
+            .iter()
+            .find(|player| player.id == id)
+            .map(|player| player.shoot_cooldown)
+            .unwrap_or(0)
     }
 
-    /// Read-only view of one player's room-change cooldown (R7-MB). Same
-    /// lifetime as `shoot_cooldown`: deleted with the legacy shim in Box 6.6.
+    /// Read-only view of one player's transitional shadow room-change cooldown
+    /// (R7-MB/R5-I). Same lifetime as `shoot_cooldown`: deleted with the shim in
+    /// Box 6.6.
     pub fn room_change_cooldown(&self, id: u8) -> u8 {
         self.room_change_cooldown.get(&id).copied().unwrap_or(0)
     }

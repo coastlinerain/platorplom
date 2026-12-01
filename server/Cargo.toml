@@ -15,14 +15,10 @@ crossbeam-channel = "0.5"
 game = { path = "../game" }
 protocol = { path = "../protocol" }
 serde_json = "1.0"
-
-[dev-dependencies]
 glam = { version = "0.27", features = ["serde"] }
-# Task 4 RED (Box 4.1): `tests/world_snapshot.rs` and the inline `world::` tests
-# compare the shim against a plain `simulation::World`, and `apply_input` takes
-# `simulation::entities::player::PlayerInput` once the shim delegates. Test-only
-# here; the implementer adds it under `[dependencies]` in the same commit that
-# makes `server/src/world.rs` store a `simulation::World`.
+# Box 4.1: the shim stores a `simulation::World` and delegates every state
+# transition to `simulation::step`; `apply_input` takes the `simulation`
+# `PlayerInput`. A normal dependency because the delegation is production code.
 metroidvania-simulation = { path = "../simulation" }
 
 [lints]

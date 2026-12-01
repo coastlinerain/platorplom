@@ -34,7 +34,7 @@ use simulation::snapshot::{PlayerSnapshot, WorldSnapshot};
 use simulation::{World, step};
 
 /// Look one player up in a snapshot, panicking with the id.
-fn player<'a>(snapshot: &'a WorldSnapshot, id: u8) -> &'a PlayerSnapshot {
+fn player(snapshot: &WorldSnapshot, id: u8) -> &PlayerSnapshot {
     snapshot
         .players
         .iter()
@@ -58,10 +58,13 @@ fn server_world_snapshot_matches_world() {
         );
     }
 
-    // Stage the victim on the shooter's firing line so the second tick really
-    // produces a hit; both worlds are staged identically.
-    shim.force_teleport(2, (0, 0), (400.0, 100.0));
-    world.teleport_player(2, (0, 0), Vec2::new(400.0, 100.0));
+    // Stage both bodies on a clear firing line (row 5 is empty all the way
+    // across) so the second tick really produces a hit; both worlds are staged
+    // identically.
+    shim.force_teleport(1, (0, 0), (100.0, 200.0));
+    world.teleport_player(1, (0, 0), Vec2::new(100.0, 200.0));
+    shim.force_teleport(2, (0, 0), (400.0, 200.0));
+    world.teleport_player(2, (0, 0), Vec2::new(400.0, 200.0));
 
     // Tick 1 — held movement. The shim latches the input and builds one
     // `InputFrame` for player 1; the plain world is stepped with that frame.

@@ -214,9 +214,11 @@ fn main() {
                                     continue;
                                 }
 
+                                // Box 4.1: the shim latches the `simulation`
+                                // `PlayerInput` type.
                                 world.apply_input(
                                     id,
-                                    game::entities::player::PlayerInput {
+                                    simulation::entities::player::PlayerInput {
                                         move_left,
                                         move_right,
                                         jump,
@@ -320,20 +322,25 @@ fn main() {
             // Broadcast authoritative PlayerPos from EVERY player to EVERY
             // connected address (nested loop: dest × players). The own-player
             // echo is included — the client's reconciliation branch depends on it.
+            //
+            // Box 4.1 (M2): `players()`/`coords()`/`max_seq()` are deleted, so
+            // the snapshot is the single read path. It is captured once per tick
+            // so every destination sees the same state.
+            let snapshot = world.snapshot();
+            let server_tick = world.current_tick();
+            let server_time_ms = world.wall_time_ms();
             for &dest_addr in addrs.keys() {
-                for (&player_id, player) in world.players() {
-                    let (lx, ly) = world.coords().get(&player_id).copied().unwrap_or((0, 0));
-                    let last_seq = world.max_seq().get(&player_id).copied().unwrap_or(0);
+                for player in &snapshot.players {
                     let pos_packet = GamePacket::PlayerPos {
-                        id: player_id,
+                        id: player.id,
                         x: player.pos.x,
                         y: player.pos.y,
                         dir: player.dir,
-                        level_x: lx,
-                        level_y: ly,
-                        last_seq,
-                        server_tick: world.current_tick(),
-                        server_time_ms: world.wall_time_ms(),
+                        level_x: player.room.0,
+                        level_y: player.room.1,
+                        last_seq: player.last_input_seq,
+                        server_tick,
+                        server_time_ms,
                     };
                     let bytes = postcard::to_allocvec(&pos_packet).unwrap();
                     log_packet("sent", &pos_packet);
