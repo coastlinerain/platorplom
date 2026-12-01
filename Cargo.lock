@@ -372,6 +372,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "metroidvania-server-adapter"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "laminar",
+ "metroidvania-simulation",
+ "postcard",
+ "protocol",
+ "serde_json",
+ "thiserror 1.0.69",
+]
+
+[[package]]
 name = "metroidvania-simulation"
 version = "0.1.0"
 dependencies = [

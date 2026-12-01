@@ -1,0 +1,20 @@
+[package]
+name = "metroidvania-server-adapter"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+
+[lib]
+name = "server_adapter"
+
+[dependencies]
+metroidvania-simulation = { path = "../simulation" }   # code name: simulation
+protocol = { path = "../protocol" }
+glam = { version = "0.27", features = ["serde"] }
+laminar = "0.5.0"
+postcard = { version = "1.1.3", features = ["alloc"] }
+serde_json = "1.0"
+thiserror = "1.0"
+
+[lints]
+workspace = true
