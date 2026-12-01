@@ -13,10 +13,10 @@ use crate::network::world::{recv_and_process, send_join_req};
 use crate::world::game::World;
 use game::config::{CONNECT_TIMEOUT_MS, DISCONNECT_TIMEOUT_MS, MAX_ACCUMULATED_FRAMES, TICK_HZ};
 use game::fixed_timestep::FixedTimestep;
-use game::maps::Map;
 use game::state_machine::{AppEvent, AppState, transition};
 use macroquad::prelude::*;
 use protocol::GamePacket;
+use simulation::maps::Map;
 use std::time::{Duration, Instant};
 
 /// Produces a fresh `Box<dyn PacketIO>` for one join attempt. Production binds a
@@ -263,9 +263,7 @@ impl App {
             .io
             .take()
             .expect("a standalone socket must exist while Connecting");
-        let mut world = World::new(Map::new(), io);
-        world.id = Some(assigned_id);
-        world.player.id = assigned_id;
+        let world = World::new(Map::new(), io, assigned_id);
         println!("Connected! My ID is {}", assigned_id);
         self.world = Some(world);
         self.last_player_pos_deadline = Some(now + Duration::from_millis(DISCONNECT_TIMEOUT_MS));

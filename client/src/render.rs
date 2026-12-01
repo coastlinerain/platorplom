@@ -37,6 +37,24 @@ impl Drawable for Level {
     }
 }
 
+impl Drawable for simulation::level::Level {
+    fn draw(&self) {
+        for (y, row) in self.grid.iter().enumerate() {
+            for (x, &tile) in row.iter().enumerate() {
+                if tile == simulation::types::TileType::Wall {
+                    draw_rectangle(
+                        x as f32 * simulation::config::TILE_SIZE,
+                        y as f32 * simulation::config::TILE_SIZE,
+                        simulation::config::TILE_SIZE - 1.0,
+                        simulation::config::TILE_SIZE - 1.0,
+                        GRAY,
+                    );
+                }
+            }
+        }
+    }
+}
+
 impl Drawable for Player {
     fn draw(&self) {
         draw_rectangle(self.pos.x, self.pos.y, self.w, self.h, RED);

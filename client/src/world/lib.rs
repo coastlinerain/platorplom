@@ -1,412 +1,373 @@
-use crate::network::prediction::InputRingBuffer;
+//! Transitional `client::World` shim (deleted in Box 7.6).
+//!
+//! Box 5.1 rewrites the client's local body onto a `simulation::World` and
+//! routes prediction/reconciliation through `simulation::prediction`. These are
+//! the additive accessors the `e2e` harness and the client tests stage and read
+//! through, so no scenario reaches into `local_world`/`other_players` fields
+//! directly.
+
+use glam::Vec2;
+use simulation::config::{PlayerId, ROOM_CHANGE_RETRY_TICKS};
+use simulation::input::{InputFrame, InputIntent};
+use simulation::output::SimulationOutput;
+use simulation::prediction::InputEntry;
+use simulation::room_graph::{Direction, RoomCoords};
+use simulation::snapshot::WorldSnapshot;
+
 use crate::world::game::World;
-use game::entities::player::Player;
-use game::rect::Rect;
-use game::room_graph::RoomCoords;
-use protocol::GamePacket;
 
-pub fn update_remote_bullets_position(world: &mut World, dt: f32) {
-    let current_room = world.current_coords;
-    let level = &world.levels_matrix[current_room.1][current_room.0];
+/// One remote player as the client sees it (`pos` is the raw last packet,
+/// `coords` the server-reported room), for the `e2e` remote-view assertions.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RemotePlayerView {
+    pub id: PlayerId,
+    pub pos: Vec2,
+    pub coords: RoomCoords,
+}
 
-    world.remote_bullets.retain_mut(|bullet| {
-        if world.other_players.contains_key(&bullet.owner_id) {
-            bullet.update(dt, level);
-            bullet.active
-        } else {
-            false
+impl World {
+    /// The local player plus the unified bullet list (own and remote both live
+    /// in `local_world`; `owner_id` is the only split).
+    pub fn snapshot(&self) -> WorldSnapshot {
+        simulation::snapshot(&self.local_world)
+    }
+
+    /// The local player's current room.
+    pub fn snapshot_room(&self) -> RoomCoords {
+        self.snapshot()
+            .players
+            .first()
+            .map(|player| player.room)
+            .unwrap_or((0, 0))
+    }
+
+    /// Stage the predicted position: clone/mutate/`apply_snapshot` (no mutable
+    /// world view exists).
+    pub fn stage_local(&mut self, pos: Vec2) {
+        let mut snapshot = self.snapshot();
+        if let Some(player) = snapshot.players.first_mut() {
+            player.pos = pos;
         }
-    });
-}
-/// Applies a server-authoritative respawn (`PlayerDied` naming our own id).
-/// Rebuilds the local player from the canonical spawn so the next `PlayerPos`
-/// reconciles cleanly; never sends a packet.
-pub fn respawn_local(world: &mut World) {
-    println!("You died! Returning to start...");
-    world.current_coords = (0, 0);
-    // Match the server's `Player::new` respawn exactly (pos/vel/grounded/dir).
-    let id = world.player.id;
-    world.player = Player::new(id);
-    // Snap the interpolation source to the respawn position so the next
-    // `draw(alpha)` renders at the spawn point instead of lerping from a
-    // stale pre-death position (defensive — the prev-state store in
-    // `World::update` already runs after this, but keep the invariant local).
-    world.prev_player_pos = world.player.pos;
-    world.prev_player_dir = world.player.dir;
-    // Clear bullet tracking on death/respawn
-    world.spawned_bullet_ids.clear();
-    world.confirmed_bullets.clear();
-    // Reset clock sync on death
-    world.client_tick = 0;
-    world.server_tick_offset = 0;
-    world.clock_offset_ms = 0;
-    world.last_server_tick = 0;
-    world.last_server_time_ms = 0;
-    world.last_acked_server_tick = 0;
-    // The canonical spawn is not inside any trigger band: start armed with no
-    // request in flight.
-    world.pending_room_change = None;
-    world.room_change_retry = 0;
-    world.room_change_armed = true;
-    load_current_level(world);
-}
-
-fn load_current_level(world: &mut World) {
-    world.bullets.clear();
-    world.remote_bullets.clear();
-    world.spawned_bullet_ids.clear();
-    world.confirmed_bullets.clear();
-    // Reset clock sync on room transition
-    world.client_tick = 0;
-    world.server_tick_offset = 0;
-    world.clock_offset_ms = 0;
-    world.last_server_tick = 0;
-    world.last_server_time_ms = 0;
-    world.last_acked_server_tick = 0;
-    // Reset sticky edges to avoid carry-over from previous room
-    world.jump_sticky = 0;
-    world.shoot_sticky = 0;
-
-    println!(
-        "Level {},{} loaded",
-        world.current_coords.0, world.current_coords.1
-    );
-}
-/// Client half of the room-change handshake: detect a door under the
-/// **predicted** body and, if armed, send one `RequestRoomChange`.
-///
-/// It never mutates `current_coords` or teleports; the server's ack (or an own
-/// `PlayerPos` that arrives first) applies the authoritative room.
-///
-/// Detection re-arms only when the body is **grounded** and outside every
-/// trigger band. A jump that leaves a band mid-air must not re-arm, or landing
-/// back in the entry band would request an immediate bounce-back transition.
-pub fn request_room_change(world: &mut World) {
-    let Some(id) = world.id else {
-        return;
-    };
-
-    // At most one outstanding request: wait for the ack before sending again.
-    if world.pending_room_change.is_some() {
-        return;
+        self.local_world.apply_snapshot(&snapshot);
     }
 
-    // Rejection backoff.
-    if world.room_change_retry > 0 {
-        world.room_change_retry -= 1;
-        return;
+    /// Stage the predicted room, including an out-of-range one: prediction,
+    /// `teleport_player` and `reconcile` all resolve it through the `level`
+    /// fallback, so nothing panics (R7-MA).
+    pub fn stage_local_room(&mut self, room: RoomCoords) {
+        let mut snapshot = self.snapshot();
+        if let Some(player) = snapshot.players.first_mut() {
+            player.room = room;
+        }
+        self.local_world.apply_snapshot(&snapshot);
     }
 
-    let rect = Rect::new(
-        world.player.pos.x,
-        world.player.pos.y,
-        world.player.w,
-        world.player.h,
-    );
+    /// Clone snapshot, set `grounded`, `apply_snapshot` (R5-B, R7-n3).
+    pub fn stage_local_grounded(&mut self, grounded: bool) {
+        let mut snapshot = self.snapshot();
+        if let Some(player) = snapshot.players.first_mut() {
+            player.grounded = grounded;
+        }
+        self.local_world.apply_snapshot(&snapshot);
+    }
 
-    // Detection uses the raw geometric trigger, never the server's
-    // lead-expanded validation rect.
-    match world.room_graph.door_at(world.current_room(), rect) {
-        // Left every trigger band while grounded: safe to detect again. An
-        // airborne exit (a jump) must not re-arm, or landing in the entry band
-        // would bounce straight back.
-        None => {
-            if world.player.grounded {
-                world.room_change_armed = true;
+    /// One accumulated simulation tick with no staged input (the accumulator
+    /// test drives one call per fixed step).
+    pub fn tick_local(&mut self) {
+        let _ = self.advance_local_input(InputIntent::default());
+    }
+
+    /// Build the server-bound frame, append its movement-only prediction entry,
+    /// run one `step`, then detect a door under the predicted body.
+    pub fn advance_local_input(&mut self, intent: InputIntent) -> (InputFrame, SimulationOutput) {
+        self.input_seq = self.input_seq.wrapping_add(1);
+        let seq = self.input_seq;
+
+        let server_frame = InputFrame {
+            player_id: self.player_id,
+            seq,
+            move_left: intent.move_left,
+            move_right: intent.move_right,
+            jump: intent.jump,
+            shoot: intent.shoot,
+            room: self.pending_room_change,
+        };
+
+        // The prediction copy must never spawn a bullet and never request a
+        // room change locally (both stay server-authoritative).
+        let prediction_frame = InputFrame {
+            shoot: false,
+            room: None,
+            ..server_frame
+        };
+
+        // `shoot` is intentionally absent from an entry (D7).
+        self.input_buffer.push(InputEntry {
+            seq,
+            move_left: intent.move_left,
+            move_right: intent.move_right,
+            jump: intent.jump,
+        });
+
+        let output = simulation::step(&mut self.local_world, &[prediction_frame]);
+        self.client_tick = self.local_world.tick();
+        self.detect_room_change();
+
+        (server_frame, output)
+    }
+
+    /// Take the door request detected during the previous prediction tick.
+    /// The harness sends it as the separate `RequestRoomChange` packet; the
+    /// `room` field on the returned frame is local-only.
+    pub fn take_pending_room(&mut self) -> Option<Direction> {
+        self.pending_room_change.take()
+    }
+
+    pub fn set_last_acked_seq(&mut self, seq: u16) {
+        self.last_acked_seq = seq;
+    }
+
+    pub fn last_acked_seq(&self) -> u16 {
+        self.last_acked_seq
+    }
+
+    pub fn set_room_change_armed(&mut self, armed: bool) {
+        self.room_change_armed = armed;
+    }
+
+    pub fn door_armed(&self) -> bool {
+        self.room_change_armed
+    }
+
+    /// Remote views, ascending id. Remote bodies are never simulated.
+    pub fn remote_players(&self) -> Vec<RemotePlayerView> {
+        let mut views: Vec<RemotePlayerView> = self
+            .other_players
+            .values()
+            .map(|nemesis| RemotePlayerView {
+                id: nemesis.id,
+                pos: nemesis.pos,
+                coords: (nemesis.coords.0 as u8, nemesis.coords.1 as u8),
+            })
+            .collect();
+        views.sort_by_key(|view| view.id);
+        views
+    }
+
+    /// Number of interpolation snapshots that still carry a live timestamp.
+    pub fn remote_interp_snapshot_count(&self, id: PlayerId) -> usize {
+        self.other_interp
+            .get(&id)
+            .map(|interp| {
+                interp
+                    .timestamps
+                    .iter()
+                    .filter(|slot| slot.is_some())
+                    .count()
+            })
+            .unwrap_or(0)
+    }
+
+    /// The last room a remote id was reported in, across **all** rooms.
+    pub fn remote_room(&self, id: PlayerId) -> Option<RoomCoords> {
+        self.other_players
+            .get(&id)
+            .map(|nemesis| (nemesis.coords.0 as u8, nemesis.coords.1 as u8))
+    }
+
+    /// Adopt an authoritative room/position (accepted door response, or a
+    /// defensive different-room rejection): teleport, clear the unacked old-room
+    /// inputs and start disarmed (anti-bounce).
+    pub(crate) fn adopt_room(&mut self, room: RoomCoords, pos: Vec2) {
+        self.local_world.teleport_player(self.player_id, room, pos);
+        self.input_buffer = simulation::prediction::InputRingBuffer::new();
+        self.pending_room_change = None;
+        self.room_change_retry = 0;
+        self.room_change_armed = false;
+        self.snap_prev_state();
+    }
+
+    /// Snap the body back to an authoritative rejection position without
+    /// changing room, then arm the retry backoff.
+    pub(crate) fn snap_back(&mut self, pos: Vec2) {
+        let room = self.snapshot_room();
+        self.local_world.teleport_player(self.player_id, room, pos);
+        self.input_buffer = simulation::prediction::InputRingBuffer::new();
+        self.pending_room_change = None;
+        self.room_change_retry = ROOM_CHANGE_RETRY_TICKS;
+        self.snap_prev_state();
+    }
+
+    /// A reconcile correction moved the local player to a new room: old-room
+    /// inputs must not replay into it, and the door detector starts disarmed.
+    pub(crate) fn on_local_room_changed(&mut self) {
+        self.input_buffer = simulation::prediction::InputRingBuffer::new();
+        self.pending_room_change = None;
+        self.room_change_retry = 0;
+        self.room_change_armed = false;
+        self.snap_prev_state();
+    }
+
+    /// Apply a server-authoritative self `PlayerDied`: canonical respawn, drop
+    /// every bullet, and clear the unacked input ring so it cannot replay.
+    pub(crate) fn respawn_local(&mut self) {
+        self.local_world.respawn_player(self.player_id);
+        self.local_world.clear_bullets();
+        self.input_buffer = simulation::prediction::InputRingBuffer::new();
+        self.pending_room_change = None;
+        self.room_change_retry = 0;
+        self.room_change_armed = true;
+        self.client_tick = 0;
+        self.server_tick_offset = 0;
+        self.clock_offset_ms = 0;
+        self.last_server_tick = 0;
+        self.last_server_time_ms = 0;
+        self.last_acked_server_tick = 0;
+        self.snap_prev_state();
+    }
+
+    /// Geometric door detection under the predicted body. It only records the
+    /// request; sending stays outside (`take_pending_room` for the harness,
+    /// `update_network` for `App`).
+    fn detect_room_change(&mut self) {
+        if self.pending_room_change.is_some() {
+            return;
+        }
+
+        if self.room_change_retry > 0 {
+            self.room_change_retry -= 1;
+            return;
+        }
+
+        let snapshot = self.snapshot();
+        let Some(player) = snapshot.players.first() else {
+            return;
+        };
+        let rect = simulation::rect::Rect::new(player.pos.x, player.pos.y, player.w, player.h);
+
+        match self.room_graph.door_at(player.room, rect) {
+            // Left every trigger band while grounded: safe to detect again. An
+            // airborne exit must not re-arm, or landing in the entry band would
+            // bounce straight back.
+            None => {
+                if player.grounded {
+                    self.room_change_armed = true;
+                }
+            }
+            // Still inside the entry band of the door just used: no bounce.
+            Some(_) if !self.room_change_armed => {}
+            Some(door) => {
+                self.pending_room_change = Some(door.direction);
             }
         }
-        // Still inside the entry band of the door just used: no bounce.
-        Some(_) if !world.room_change_armed => {}
-        Some(door) => {
-            world.network.send(GamePacket::RequestRoomChange {
-                id,
-                direction: door.direction,
-            });
-            world.pending_room_change = Some(door.direction);
-        }
     }
 }
 
-/// Applies a server-authoritative room/position (accept ack, defensive reject
-/// adoption, or an own `PlayerPos` that named a new room).
-///
-/// Idempotent: applying the same state twice is harmless. Clears the
-/// unacknowledged input buffer so old-room inputs are not replayed into the new
-/// room, and `load_current_level` resets bullets/clock/sticky edges.
-///
-/// An out-of-bounds `room` is ignored entirely (no mutation), so a bogus server
-/// value cannot index-panic the next frame's level lookup.
-pub fn apply_room_change_local(world: &mut World, room: RoomCoords, pos: glam::Vec2) {
-    let in_bounds = world
-        .levels_matrix
-        .get(room.1 as usize)
-        .and_then(|row| row.get(room.0 as usize))
-        .is_some();
-    if !in_bounds {
-        return;
-    }
-
-    world.current_coords = (room.0 as usize, room.1 as usize);
-    world.player.pos = pos;
-    world.player.vel = glam::Vec2::ZERO;
-    // `dir` is preserved: this is a room change, not a respawn.
-
-    // Snap the interpolation source so `draw(alpha)` does not lerp from the old
-    // room's position.
-    world.prev_player_pos = pos;
-    world.prev_player_dir = world.player.dir;
-
-    world.input_buffer = InputRingBuffer::new();
-    world.pending_room_change = None;
-    world.room_change_retry = 0;
-    // Disarmed until the body leaves every band (anti-bounce).
-    world.room_change_armed = false;
-
-    load_current_level(world);
-}
-
-// Spec 3 — request/ack primitives. See plan Box 5 (C1–C6).
 #[cfg(test)]
 mod tests {
-    use super::{apply_room_change_local, request_room_change, respawn_local};
+    use super::World;
     use crate::network::packet_io::PacketIO;
-    use crate::network::prediction::InputEntry;
-    use crate::world::game::World;
-    use game::entities::bullet::Bullet;
-    use game::maps::Map;
-    use game::room_graph::Direction;
-    use glam::Vec2;
     use protocol::GamePacket;
-    use std::cell::RefCell;
-    use std::rc::Rc;
+    use simulation::input::InputIntent;
+    use simulation::maps::Map;
+    use simulation::room_graph::Direction;
 
-    /// Shared send log: the fake `PacketIO` pushes into it, the test reads it.
-    #[derive(Clone, Default)]
-    struct Sends(Rc<RefCell<Vec<GamePacket>>>);
+    struct DummyPacketIO;
 
-    struct RecordingPacketIO {
-        sent: Sends,
-    }
-
-    impl PacketIO for RecordingPacketIO {
+    impl PacketIO for DummyPacketIO {
         fn try_recv(&mut self) -> Option<GamePacket> {
             None
         }
 
-        fn send(&mut self, packet: GamePacket) {
-            self.sent.0.borrow_mut().push(packet);
-        }
+        fn send(&mut self, _packet: GamePacket) {}
     }
 
-    fn make_world() -> (World, Sends) {
-        let sends = Sends::default();
-        let world = World::new(
-            Map::new(),
-            Box::new(RecordingPacketIO {
-                sent: sends.clone(),
-            }),
-        );
-        (world, sends)
+    fn make_world(player_id: u8) -> World {
+        World::new(Map::new(), Box::new(DummyPacketIO), player_id)
     }
 
-    /// C1 — a predicted body inside the (0,0) East band sends exactly one
-    /// request and records it as pending.
+    fn player_pos(world: &World) -> glam::Vec2 {
+        world.snapshot().players[0].pos
+    }
+
+    /// Box 5.1: the shim starts with the local player at the canonical spawn and
+    /// an empty remote view.
     #[test]
-    fn room_change_request_sent_when_predicted_pos_at_door() {
-        let (mut world, sends) = make_world();
-        world.id = Some(1);
-        world.current_coords = (0, 0);
-        world.player.pos = Vec2::new(766.0, 320.0);
-        world.pending_room_change = None;
-        world.room_change_armed = true;
+    fn new_world_has_one_spawned_local_player() {
+        let world = make_world(7);
+        let snapshot = world.snapshot();
 
-        request_room_change(&mut world);
-
-        assert_eq!(
-            sends.0.borrow().as_slice(),
-            &[GamePacket::RequestRoomChange {
-                id: 1,
-                direction: Direction::East
-            }]
-        );
-        assert_eq!(world.pending_room_change, Some(Direction::East));
+        assert_eq!(world.player_id(), 7);
+        assert_eq!(snapshot.players.len(), 1);
+        assert_eq!(snapshot.players[0].pos, glam::Vec2::new(100.0, 100.0));
+        assert_eq!(snapshot.players[0].room, (0, 0));
+        assert!(world.remote_players().is_empty());
     }
 
-    /// C2 — away from every door nothing is sent.
+    /// Box 5.1: `tick_local` advances the local world by exactly one step.
     #[test]
-    fn room_change_not_sent_away_from_door() {
-        let (mut world, sends) = make_world();
-        world.id = Some(1);
-        world.current_coords = (0, 0);
-        world.player.pos = Vec2::new(300.0, 200.0);
-        world.pending_room_change = None;
-        world.room_change_armed = true;
+    fn tick_local_advances_one_step() {
+        let mut world = make_world(1);
+        world.tick_local();
+        world.tick_local();
 
-        request_room_change(&mut world);
-
-        assert!(sends.0.borrow().is_empty());
-        assert_eq!(world.pending_room_change, None);
+        assert_eq!(world.snapshot().tick, 2);
+        assert_eq!(world.client_tick, 2);
     }
 
-    /// C3 — at a door but disarmed (just came through) sends nothing.
+    /// Box 5.1/5.2: the door request detected this tick is attached to the next
+    /// server-bound frame and can be taken exactly once.
     #[test]
-    fn room_change_not_sent_when_disarmed() {
-        let (mut world, sends) = make_world();
-        world.id = Some(1);
-        world.current_coords = (0, 0);
-        world.player.pos = Vec2::new(766.0, 320.0);
-        world.pending_room_change = None;
-        world.room_change_armed = false;
+    fn pending_room_is_attached_to_the_next_frame() {
+        let mut world = make_world(1);
+        world.stage_local(glam::Vec2::new(766.0, 320.0));
 
-        request_room_change(&mut world);
+        let _ = world.advance_local_input(InputIntent::default());
+        let (frame, _) = world.advance_local_input(InputIntent::default());
 
-        assert!(sends.0.borrow().is_empty());
-        assert_eq!(world.pending_room_change, None);
+        assert_eq!(frame.room, Some(Direction::East));
+        assert_eq!(world.take_pending_room(), Some(Direction::East));
+        assert_eq!(world.take_pending_room(), None);
     }
 
-    /// C4 — leaving the entry band re-arms; returning to it sends the request.
+    /// Box 5.2: the prediction frame clears shoot, so one `step` can never
+    /// invent a bullet.
     #[test]
-    fn room_change_rearms_after_leaving_band() {
-        let (mut world, sends) = make_world();
-        world.id = Some(1);
-        world.current_coords = (1, 0);
-        world.pending_room_change = None;
-        world.room_change_armed = false;
-
-        // Still inside the (1,0) West entry band while disarmed.
-        world.player.pos = Vec2::new(10.0, 321.0);
-        request_room_change(&mut world);
-        assert!(sends.0.borrow().is_empty());
-        assert!(!world.room_change_armed);
-
-        // Away from every band and on the ground: re-armed, still no send.
-        // The re-arm is gated on `grounded` (Fix 1), so a test that changed
-        // only the position would stay disarmed.
-        world.player.pos = Vec2::new(100.0, 320.0);
-        world.player.grounded = true;
-        request_room_change(&mut world);
-        assert!(sends.0.borrow().is_empty());
-        assert!(world.room_change_armed);
-
-        // Back in the West band while armed: one West request.
-        world.player.pos = Vec2::new(5.0, 320.0);
-        request_room_change(&mut world);
-        assert_eq!(
-            sends.0.borrow().as_slice(),
-            &[GamePacket::RequestRoomChange {
-                id: 1,
-                direction: Direction::West
-            }]
-        );
-        assert_eq!(world.pending_room_change, Some(Direction::West));
-    }
-
-    /// C12 (Fix 1) — a jump must not re-arm mid-air: leaving every door band
-    /// while airborne keeps `room_change_armed` false, so landing back in the
-    /// entry band sends no bounce-back request. Only a grounded exit re-arms.
-    #[test]
-    fn room_change_does_not_rearm_while_airborne() {
-        let (mut world, sends) = make_world();
-        world.id = Some(1);
-        world.current_coords = (0, 0);
-        world.pending_room_change = None;
-        world.room_change_armed = false;
-
-        // Inside the (0,0) South band (the (0,1) North-door entry).
-        world.player.pos = Vec2::new(305.0, 432.0);
-        world.player.grounded = false;
-        request_room_change(&mut world);
-        assert!(sends.0.borrow().is_empty());
-        assert!(!world.room_change_armed);
-
-        // Airborne and outside every band: must NOT re-arm.
-        world.player.pos = Vec2::new(100.0, 200.0);
-        world.player.grounded = false;
-        request_room_change(&mut world);
-        assert!(sends.0.borrow().is_empty());
-        assert!(
-            !world.room_change_armed,
-            "a jump must not re-arm the door detector mid-air"
-        );
-
-        // Grounded and outside every band: re-armed, still no send.
-        world.player.grounded = true;
-        request_room_change(&mut world);
-        assert!(sends.0.borrow().is_empty());
-        assert!(world.room_change_armed);
-    }
-
-    /// C13 (Fix 2) — an out-of-bounds room from the server is ignored: no
-    /// `current_coords` mutation (and therefore no index panic on the next
-    /// frame), and the predicted body is left alone.
-    #[test]
-    fn apply_room_change_local_ignores_out_of_range_room() {
-        let (mut world, _sends) = make_world();
-        world.id = Some(1);
-        world.current_coords = (0, 0);
-        world.player.pos = Vec2::new(500.0, 300.0);
-
-        apply_room_change_local(&mut world, (99, 99), Vec2::new(10.0, 10.0));
-
-        assert_eq!(
-            world.current_coords,
-            (0, 0),
-            "an out-of-bounds room must not be adopted"
-        );
-        assert_eq!(world.player.pos, Vec2::new(500.0, 300.0));
-    }
-
-    /// C5 — accepting a room change sets the room/entry, zeroes velocity,
-    /// preserves `dir`, snaps the interpolation source and resets request state.
-    #[test]
-    fn apply_room_change_local_sets_room_entry_and_resets_state() {
-        let (mut world, _sends) = make_world();
-        world.id = Some(1);
-        world.player.pos = Vec2::new(500.0, 300.0);
-        world.player.dir = -1.0;
-        world.pending_room_change = Some(Direction::East);
-        world.room_change_retry = 4;
-        world.input_buffer.push(InputEntry {
-            seq: 1,
-            move_left: true,
-            move_right: false,
-            jump: false,
+    fn prediction_never_spawns_a_bullet() {
+        let mut world = make_world(1);
+        let (frame, _) = world.advance_local_input(InputIntent {
+            shoot: true,
+            ..InputIntent::default()
         });
-        world.bullets.push(Bullet::new(Vec2::new(0.0, 0.0), 1.0, 1));
 
-        apply_room_change_local(&mut world, (1, 0), Vec2::new(10.0, 321.0));
-
-        assert_eq!(world.current_coords, (1, 0));
-        assert_eq!(world.player.pos, Vec2::new(10.0, 321.0));
-        assert_eq!(world.player.vel, Vec2::ZERO);
-        assert_eq!(world.player.dir, -1.0);
-        assert_eq!(world.prev_player_pos, world.player.pos);
-        assert_eq!(world.prev_player_dir, -1.0);
-        assert!(world.input_buffer.is_empty());
-        assert!(world.bullets.is_empty());
-        assert_eq!(world.pending_room_change, None);
-        assert_eq!(world.room_change_retry, 0);
-        assert!(!world.room_change_armed);
+        assert!(frame.shoot);
+        assert!(world.snapshot().bullets.is_empty());
     }
 
-    /// C6 — a local respawn returns to (0,0)/(100,100) and resets the request
-    /// state to a clean, armed spawn.
+    /// Box 5.2: an out-of-range staged room resolves through the legacy
+    /// fallback instead of panicking.
     #[test]
-    fn respawn_local_resets_room_request_state() {
-        let (mut world, _sends) = make_world();
-        world.id = Some(1);
-        world.current_coords = (1, 0);
-        world.player.pos = Vec2::new(500.0, 300.0);
-        world.pending_room_change = Some(Direction::East);
-        world.room_change_retry = 5;
-        world.room_change_armed = false;
+    fn out_of_range_staged_room_falls_back_to_the_origin_level() {
+        let mut world = make_world(1);
+        world.stage_local_room((99, 99));
+        let before = player_pos(&world);
 
-        respawn_local(&mut world);
+        let _ = world.advance_local_input(InputIntent {
+            move_right: true,
+            ..InputIntent::default()
+        });
 
-        assert_eq!(world.current_coords, (0, 0));
-        assert_eq!(world.player.pos, Vec2::new(100.0, 100.0));
-        assert_eq!(world.pending_room_change, None);
-        assert_eq!(world.room_change_retry, 0);
-        assert!(world.room_change_armed);
+        assert_eq!(world.snapshot_room(), (99, 99));
+        assert!(player_pos(&world).x > before.x);
+    }
+
+    /// Box 5.2: the ack accessor pair is the only way tests stage reconciliation.
+    #[test]
+    fn last_acked_seq_round_trips_through_the_setter() {
+        let mut world = make_world(1);
+        assert_eq!(world.last_acked_seq(), u16::MAX);
+
+        world.set_last_acked_seq(42);
+        assert_eq!(world.last_acked_seq(), 42);
     }
 }

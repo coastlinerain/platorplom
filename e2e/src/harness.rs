@@ -9,6 +9,7 @@ use protocol::GamePacket;
 use simulation::config::TICK_HZ;
 use simulation::entities::player::PlayerInput;
 use simulation::maps::Map;
+use simulation::room_graph::Direction;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -238,8 +239,11 @@ impl TestHarness {
         }
 
         // Step 3: Drain client→server channels, feed server.apply_input and
-        // handle room-change requests per requester (`i` indexes the paired
-        // `to_clients`, so a response goes back to that client only).
+        // collect room-change requests per requester. The requests are answered
+        // **after** the server update (step 4) so the teleport is the last state
+        // change of the tick, exactly like `simulation::step` phase 3 (movement)
+        // → phase 4 (room change) in the future `ServerAdapter` (Box 6.4).
+        let mut pending_room_changes: Vec<(usize, Direction)> = Vec::new();
         for (i, rx) in self.from_clients.iter().enumerate() {
             while let Ok(bytes) = rx.try_recv() {
                 match postcard::from_bytes::<GamePacket>(&bytes) {
@@ -269,26 +273,8 @@ impl TestHarness {
                         // Resolve the requester from the client index, like the
                         // real server resolves from `addrs.get(&addr)`; the
                         // packet id is not trusted.
-                        let player_id = self.clients[i].player_id;
                         self.client_room_change_requests += 1;
-
-                        if let Some(info) = self.server.apply_room_change(player_id, direction) {
-                            let response = GamePacket::RoomChangeResponse {
-                                accepted: info.accepted,
-                                level_x: info.room.0,
-                                level_y: info.room.1,
-                                x: info.pos.0,
-                                y: info.pos.1,
-                            };
-                            let handle = self.clients[i].handle;
-                            *self.room_change_response_counts.entry(handle).or_insert(0) += 1;
-                            if !info.accepted {
-                                self.client_room_change_rejects += 1;
-                            }
-                            if let Ok(bytes) = postcard::to_allocvec(&response) {
-                                let _ = self.to_clients[i].send(bytes);
-                            }
-                        }
+                        pending_room_changes.push((i, direction));
                     }
                     Ok(GamePacket::PlayerDied { .. }) => {
                         // Must stay 0: death is server-authoritative.
@@ -319,6 +305,31 @@ impl TestHarness {
             let bytes = postcard::to_allocvec(&packet).expect("serialize PlayerDied");
             for tx in &self.to_clients {
                 let _ = tx.send(bytes.clone());
+            }
+        }
+
+        // Step 4c: Answer the queued room-change requests now that the step has
+        // run (movement in the old room, then the teleport) and the deaths are
+        // broadcast. The response precedes this tick's `PlayerPos`, so the
+        // client adopts the new room before reconciling (Box 6.4 order).
+        for (i, direction) in pending_room_changes {
+            let player_id = self.clients[i].player_id;
+            if let Some(info) = self.server.apply_room_change(player_id, direction) {
+                let response = GamePacket::RoomChangeResponse {
+                    accepted: info.accepted,
+                    level_x: info.room.0,
+                    level_y: info.room.1,
+                    x: info.pos.0,
+                    y: info.pos.1,
+                };
+                let handle = self.clients[i].handle;
+                *self.room_change_response_counts.entry(handle).or_insert(0) += 1;
+                if !info.accepted {
+                    self.client_room_change_rejects += 1;
+                }
+                if let Ok(bytes) = postcard::to_allocvec(&response) {
+                    let _ = self.to_clients[i].send(bytes);
+                }
             }
         }
 

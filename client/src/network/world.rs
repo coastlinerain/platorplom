@@ -1,112 +1,45 @@
 use crate::network::packet_io::PacketIO;
-use crate::network::prediction::{self, InputEntry, InputRingBuffer};
-use crate::world::game::{ConfirmedBullet, World};
-use game::config::ROOM_CHANGE_RETRY_TICKS;
-use game::entities::bullet::Bullet;
+use crate::world::game::World;
 use game::entities::nemesis::Nemesis;
+use glam::Vec2;
 use protocol::GamePacket;
+use simulation::prediction::PlayerCorrection;
 
+/// The `App` playing tick: capture the render interpolation source, predict one
+/// fixed step, drain/reconcile inbound packets, then send the server-bound frame
+/// plus any door request detected during prediction.
 pub fn update_network(world: &mut World) {
+    world.capture_prev_state();
+
+    let intent = world.staged_intent();
+    let (frame, _output) = world.advance_local_input(intent);
+
     recv_and_process(world);
-    send_input(world);
+    world.send_frame(&frame);
+
+    if let Some(direction) = world.take_pending_room() {
+        world.network.send(GamePacket::RequestRoomChange {
+            id: world.player_id,
+            direction,
+        });
+    }
+
+    world.refresh_camera();
 }
 
-/// Receive half: drain all pending packets and run the (currently inert)
-/// staleness check. Public so `Paused` can receive/process packets without
-/// stepping the simulation or sending input.
+/// Receive half: drain every pending packet and apply the mapping. Public so
+/// `Paused` can receive/process packets without stepping or sending.
 pub fn recv_and_process(world: &mut World) {
-    // Receive: drain all pending packets from the server.
     while let Some(decoded) = world.network.try_recv() {
         handle_packet(world, decoded);
-    }
-
-    // Staleness check: if we haven't received a PlayerPos for our own player
-    // in STALENESS_THRESHOLD_TICKS server ticks, force reconciliation.
-    if world.id.is_some() {
-        // We need the current server tick estimate to compare against last_acked_server_tick
-        // server_tick_estimate = client_tick + server_tick_offset
-        let server_tick_estimate = world.client_tick as i64 + world.server_tick_offset;
-        if server_tick_estimate > 0 {
-            let estimated_server_tick = server_tick_estimate as u64;
-            if estimated_server_tick.saturating_sub(world.last_acked_server_tick)
-                > game::config::STALENESS_THRESHOLD_TICKS
-            {
-                // Force reconciliation with the last known server position
-                // This is a fallback - the actual reconciliation happens in handle_packet
-                // when PlayerPos arrives, but we can trigger a re-send of inputs or log a warning
-                // For now, we just note the staleness; the next PlayerPos will trigger reconcile
-                // TODO: Could implement input re-send or position query here
-            }
-        }
-    }
-}
-
-/// Send half: send one `PlayerInput` if `world.id.is_some()`.
-pub fn send_input(world: &mut World) {
-    if let Some(id) = world.id {
-        // --- Sticky edge handling (D6) ---
-        // Read edge keys from World (sampled once in World::update — is_key_pressed is
-        // stateful and consumed on first call).
-        let (jump, jump_sticky) = prediction::advance_sticky(world.jump_sticky, world.pressed_jump);
-        let (shoot, shoot_sticky) =
-            prediction::advance_sticky(world.shoot_sticky, world.pressed_shoot);
-        world.jump_sticky = jump_sticky;
-        world.shoot_sticky = shoot_sticky;
-
-        // --- Sequence number ---
-        world.input_seq = world.input_seq.wrapping_add(1);
-        let seq = world.input_seq;
-
-        let move_left = world.move_left;
-        let move_right = world.move_right;
-
-        let input_msg = GamePacket::PlayerInput {
-            id,
-            move_left,
-            move_right,
-            jump,
-            shoot, // still sent to server for cooldown/raycast
-            seq,
-        };
-
-        // Store for reconciliation replay (shoot is NOT stored — D7).
-        world.input_buffer.push(InputEntry {
-            seq,
-            move_left,
-            move_right,
-            jump,
-        });
-
-        world.network.send(input_msg);
     }
 }
 
 pub fn handle_packet(world: &mut World, decoded: GamePacket) {
     match decoded {
-        GamePacket::JoinResponse { assigned_id } => {
-            world.id = Some(assigned_id);
-            world.player.id = assigned_id;
-            // Reset ack state for the new session.
-            world.input_seq = u16::MAX;
-            world.last_acked_seq = u16::MAX;
-            world.input_buffer = InputRingBuffer::new();
-            world.jump_sticky = 0;
-            world.shoot_sticky = 0;
-            world.spawned_bullet_ids.clear();
-            world.confirmed_bullets.clear();
-            // Reset clock sync fields on new connection
-            world.client_tick = 0;
-            world.server_tick_offset = 0;
-            world.clock_offset_ms = 0;
-            world.last_server_tick = 0;
-            world.last_server_time_ms = 0;
-            world.last_acked_server_tick = 0;
-            // A fresh session starts with no room request in flight, at the
-            // canonical spawn (not inside any trigger band).
-            world.pending_room_change = None;
-            world.room_change_retry = 0;
-            world.room_change_armed = true;
-            println!("Connected! My ID is {}", assigned_id);
+        GamePacket::JoinResponse { .. } => {
+            // The `client::World` is constructed only after the handshake, so
+            // the id is already stamped; nothing to adopt here.
         }
         GamePacket::PlayerPos {
             id,
@@ -123,120 +56,29 @@ pub fn handle_packet(world: &mut World, decoded: GamePacket) {
             // disconnect watchdog consumes this flag each frame.
             world.received_player_pos = true;
 
-            if Some(id) == world.id {
-                // --- PHASE 2f: CLOCK SYNCHRONIZATION ---
-                // Update clock offset using server timestamp
-                let local_time_ms = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_millis() as i64;
-
-                // Calculate clock offset: server_time - local_time
-                world.clock_offset_ms = server_time_ms as i64 - local_time_ms;
-
-                // Update tick offset: server_tick - client_tick
-                world.server_tick_offset = server_tick as i64 - world.client_tick as i64;
-
-                world.last_acked_server_tick = server_tick;
-                world.last_server_time_ms = server_time_ms;
-                // Track last acknowledged server tick for staleness check
-                world.last_acked_server_tick = server_tick;
-                // --- END CLOCK SYNCHRONIZATION ---
-
-                // --- ROOM ADOPTION for own player ---
-                // Own `PlayerPos` is authoritative for room membership as well
-                // as position: the reliable `RoomChangeResponse` and this
-                // unreliable packet can arrive in either order. Gate on
-                // `last_seq` so a stale pre-transition packet cannot drag the
-                // client back to the old room.
-                let stale = !game::is_newer_seq(last_seq, world.last_acked_seq);
-                let server_room = (level_x, level_y);
-                if !stale && server_room != world.current_room() {
-                    crate::world::lib::apply_room_change_local(
-                        world,
-                        server_room,
-                        glam::Vec2::new(x, y),
-                    );
-                }
-
-                // --- RECONCILIATION for own player ---
-                // Bounds-guard: a bogus (99,99) coords must not index-panic
-                // levels_matrix. Only reconcile when the (adopted) current room
-                // is valid for the matrix.
-                let maybe_level = world
-                    .levels_matrix
-                    .get(world.current_coords.1)
-                    .and_then(|row| row.get(world.current_coords.0));
-                let Some(level) = maybe_level else {
-                    // Coords out of range — skip reconciliation this frame.
-                    return;
-                };
-                // Use solid_in_rect (handles OOB gracefully, as non-solid)
-                // instead of colision (treats OOB as solid) so that
-                // reconciliation works at room edges where the player rect
-                // extends beyond the level boundary.
-                let not_in_wall = !level.solid_in_rect(game::rect::Rect::new(
+            if id == world.player_id {
+                apply_own_player_pos(
+                    world,
                     x,
                     y,
-                    world.player.w,
-                    world.player.h,
-                ));
-                if not_in_wall {
-                    prediction::reconcile(
-                        &mut world.player,
-                        &mut world.input_buffer,
-                        &mut world.last_acked_seq,
-                        x,
-                        y,
-                        dir,
-                        last_seq,
-                        level,
-                    );
-                }
+                    dir,
+                    level_x,
+                    level_y,
+                    last_seq,
+                    server_tick,
+                    server_time_ms,
+                );
             } else {
-                // --- Remote player: push interpolation snapshot ---
-                let nemesis = world.other_players.entry(id).or_insert_with(|| {
-                    let mut n = Nemesis::new(id, glam::Vec2::new(x, y));
-                    n.last_dir = dir;
-                    n.coords = (level_x as usize, level_y as usize);
-                    n
-                });
-                // Only update raw pos when the server-reported position is
-                // within the bounds of the VIEWER's current room. After a room
-                // transition, the server's position may still be at the old
-                // room boundary (e.g., x=790 in a 400 px-wide room) which
-                // renders the nemesis off-screen.
-                let same_room = level_x as usize == world.current_coords.0
-                    && level_y as usize == world.current_coords.1;
-                let pos_in_viewer_bounds = if same_room {
-                    if let Some(viewer_level) = world
-                        .levels_matrix
-                        .get(world.current_coords.1)
-                        .and_then(|row| row.get(world.current_coords.0))
-                    {
-                        x >= 0.0
-                            && y >= 0.0
-                            && x < viewer_level.pixel_width()
-                            && y < viewer_level.pixel_height()
-                    } else {
-                        false
-                    }
-                } else {
-                    true // different room — position doesn't affect viewer
-                };
-                if pos_in_viewer_bounds {
-                    nemesis.pos = glam::Vec2::new(x, y);
-                    nemesis.last_dir = dir;
-                }
-                nemesis.coords = (level_x as usize, level_y as usize);
-
-                let interp = world.other_interp.entry(id).or_default();
-                interp.push(nemesis, x, y, dir);
-                // Set anchor for tick-based interpolation
-                interp.set_anchor(server_tick);
+                apply_remote_player_pos(
+                    world,
+                    id,
+                    Vec2::new(x, y),
+                    dir,
+                    (level_x, level_y),
+                    server_tick,
+                );
             }
         }
-        // NEW: Phase 2e - BulletSpawn from server (authoritative bullet spawn)
         GamePacket::BulletSpawn {
             bullet_id,
             x,
@@ -245,52 +87,29 @@ pub fn handle_packet(world: &mut World, decoded: GamePacket) {
             owner_id,
             seq,
         } => {
-            // Deduplicate by bullet_id
-            if world.spawned_bullet_ids.contains(&bullet_id) {
-                return;
-            }
-            world.spawned_bullet_ids.insert(bullet_id);
-
-            // Store confirmed bullet for reconciliation (keyed by input seq)
-            world.confirmed_bullets.insert(
+            // Own and remote bullets are unified in the local `World`; dedupe is
+            // by bullet id inside `World::spawn_bullet` (Box 5.1).
+            world.local_world.spawn_bullet(&simulation::BulletSpawn {
+                bullet_id,
+                x,
+                y,
+                dir,
+                owner_id,
                 seq,
-                ConfirmedBullet {
-                    bullet_id,
-                    x,
-                    y,
-                    dir,
-                },
-            );
-
-            let spawn_pos = glam::Vec2::new(x, y);
-            if Some(owner_id) == world.id {
-                // Own bullet: spawn at server-authoritative position
-                world.bullets.push(Bullet::new(spawn_pos, dir, owner_id));
-            } else {
-                // Remote player's bullet: spawn as remote_bullet
-                world
-                    .remote_bullets
-                    .push(Bullet::new(spawn_pos, dir, owner_id));
-            }
+            });
         }
         GamePacket::Leave { id } => {
-            if let Some(_removed) = world.other_players.remove(&id) {
+            if id != world.player_id {
+                world.other_players.remove(&id);
                 world.other_interp.remove(&id);
-                println!("Player {} left. Removed from world.", id);
-            } else {
-                println!(
-                    "DEBUG: Tried to remove ID {} that didn't exist on this client.",
-                    id
-                );
             }
         }
-        GamePacket::PlayerDied { id } if Some(id) == world.id => {
-            crate::world::lib::respawn_local(world);
+        GamePacket::PlayerDied { id } if id == world.player_id => {
+            world.respawn_local();
         }
         GamePacket::PlayerDied { id } => {
-            // The server already respawned the victim; drop the stale body and
-            // interpolation so nothing is drawn at the death position. The next
-            // PlayerPos re-creates the Nemesis at the respawn point.
+            // The server respawns the victim; drop the stale remote body so
+            // nothing is drawn at the death position until the next PlayerPos.
             world.other_players.remove(&id);
             world.other_interp.remove(&id);
         }
@@ -302,30 +121,18 @@ pub fn handle_packet(world: &mut World, decoded: GamePacket) {
             y,
         } => {
             let room = (level_x, level_y);
-            let pos = glam::Vec2::new(x, y);
+            let pos = Vec2::new(x, y);
 
             if accepted {
-                crate::world::lib::apply_room_change_local(world, room, pos);
+                world.adopt_room(room, pos);
             } else {
                 // Defensive: the server does not mutate state on a rejection,
                 // but if it reports a different room, adopt it first. Adoption
-                // resets `room_change_retry`, so set the retry afterwards.
-                if room != world.current_room() {
-                    crate::world::lib::apply_room_change_local(world, room, pos);
+                // resets the retry, so the backoff is armed afterwards.
+                if room != world.snapshot_room() {
+                    world.adopt_room(room, pos);
                 }
-
-                // Snap the predicted body back to the authoritative position.
-                world.player.pos = pos;
-                world.player.vel = glam::Vec2::ZERO;
-                world.prev_player_pos = pos;
-                world.prev_player_dir = world.player.dir;
-
-                // Drop unacknowledged old-position inputs so replay cannot undo
-                // the snap-back on the next tick.
-                world.input_buffer = InputRingBuffer::new();
-
-                world.pending_room_change = None;
-                world.room_change_retry = ROOM_CHANGE_RETRY_TICKS;
+                world.snap_back(pos);
             }
         }
         // Server→client only: a client must never receive a request. Ignore it
@@ -333,6 +140,102 @@ pub fn handle_packet(world: &mut World, decoded: GamePacket) {
         GamePacket::RequestRoomChange { .. } => {}
         _ => {}
     }
+}
+
+/// Own `PlayerPos`: clock sync, stale guard, then `simulation::prediction::
+/// reconcile`. A correction that adopts a new room clears the old-room ring.
+#[allow(clippy::too_many_arguments)]
+fn apply_own_player_pos(
+    world: &mut World,
+    x: f32,
+    y: f32,
+    dir: f32,
+    level_x: u8,
+    level_y: u8,
+    last_seq: u16,
+    server_tick: u64,
+    server_time_ms: u64,
+) {
+    // Clock synchronization (unchanged from the legacy client).
+    let local_time_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64;
+    world.clock_offset_ms = server_time_ms as i64 - local_time_ms;
+    world.server_tick_offset = server_tick as i64 - world.client_tick as i64;
+    world.last_acked_server_tick = server_tick;
+    world.last_server_time_ms = server_time_ms;
+    world.last_server_tick = server_tick;
+
+    // Stale packets are ignored before building a correction, so a pre-
+    // transition `PlayerPos` cannot drag the client back to the old room.
+    if !simulation::is_newer_seq(last_seq, world.last_acked_seq) {
+        return;
+    }
+
+    let before_room = world.snapshot_room();
+    let correction = PlayerCorrection {
+        player_id: world.player_id,
+        room: (level_x, level_y),
+        pos: Vec2::new(x, y),
+        dir,
+        last_acked_seq: last_seq,
+    };
+    simulation::prediction::reconcile(
+        &mut world.local_world,
+        &mut world.input_buffer,
+        &mut world.last_acked_seq,
+        &correction,
+    );
+
+    if world.snapshot_room() != before_room {
+        world.on_local_room_changed();
+    }
+}
+
+/// Remote `PlayerPos`: push a remote view + interpolation snapshot. Remote
+/// bodies are never simulated.
+fn apply_remote_player_pos(
+    world: &mut World,
+    id: u8,
+    pos: Vec2,
+    dir: f32,
+    room: (u8, u8),
+    server_tick: u64,
+) {
+    let (level_x, level_y) = room;
+    let viewer_room = world.snapshot_room();
+    // Compute the viewer bounds before borrowing a map entry mutably.
+    let (viewer_w, viewer_h) = {
+        let level = world.level_ref(viewer_room);
+        (level.pixel_width(), level.pixel_height())
+    };
+
+    let nemesis = world.other_players.entry(id).or_insert_with(|| {
+        let mut nemesis = Nemesis::new(id, pos);
+        nemesis.last_dir = dir;
+        nemesis.coords = (level_x as usize, level_y as usize);
+        nemesis
+    });
+
+    // Only update the raw position when the server-reported position is inside
+    // the viewer's current room; after a transition the server's position may
+    // still be at the old room boundary and would render off-screen.
+    let same_room = (level_x, level_y) == viewer_room;
+    let pos_in_viewer_bounds = if same_room {
+        pos.x >= 0.0 && pos.y >= 0.0 && pos.x < viewer_w && pos.y < viewer_h
+    } else {
+        true
+    };
+    if pos_in_viewer_bounds {
+        nemesis.pos = pos;
+        nemesis.last_dir = dir;
+    }
+    nemesis.coords = (level_x as usize, level_y as usize);
+
+    let interp = world.other_interp.entry(id).or_default();
+    interp.push(nemesis, pos.x, pos.y, dir);
+    interp.set_anchor(server_tick);
 }
 
 pub fn send_join_req(network: &mut dyn PacketIO) {

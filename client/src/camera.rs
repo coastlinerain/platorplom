@@ -2,6 +2,35 @@ use game::level::Level;
 use macroquad::prelude::*;
 use std::fmt;
 
+/// The only level geometry the camera needs. Implemented for both the legacy
+/// `game::level::Level` (remote/editor paths) and the `simulation::level::Level`
+/// the rebuilt client `World` renders after Task 5 (Box 5.1). Keeping it a local
+/// trait avoids a dependency from `camera` on either concrete level type.
+pub trait LevelBounds {
+    fn pixel_width(&self) -> f32;
+    fn pixel_height(&self) -> f32;
+}
+
+impl LevelBounds for Level {
+    fn pixel_width(&self) -> f32 {
+        self.pixel_width()
+    }
+
+    fn pixel_height(&self) -> f32 {
+        self.pixel_height()
+    }
+}
+
+impl LevelBounds for simulation::level::Level {
+    fn pixel_width(&self) -> f32 {
+        self.pixel_width()
+    }
+
+    fn pixel_height(&self) -> f32 {
+        self.pixel_height()
+    }
+}
+
 impl fmt::Debug for GameCamera {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("GameCamera")
@@ -42,7 +71,7 @@ impl GameCamera {
         self.view_height = height;
     }
 
-    pub fn update(&mut self, player_pos: Vec2, player_size: Vec2, level: &Level) {
+    pub fn update<L: LevelBounds>(&mut self, player_pos: Vec2, player_size: Vec2, level: &L) {
         let view_width = self.view_width / 2.0;
         let view_height = self.view_height / 2.0;
 
