@@ -170,7 +170,7 @@ If a player is killed in the same tick as an accepted room change, the respawn (
 
 ### Death and respawn
 
-A `PlayerHit` means "this player was killed and has already been respawned by the time `step` returns". `respawns` lists the same victims in ascending order. The server adapter sends `PlayerDied { id }` for each. If the victim is the local player, the client adapter calls `World::respawn_player`, clears its prediction buffer/latched input and clock-sync/interpolation state, and calls `World::clear_bullets`, matching today's `respawn_local`/`load_current_level` behavior.
+A `PlayerHit` means "this player was killed and has already been respawned by the time `step` returns". `respawns` lists the same victims in ascending order. The server adapter sends `PlayerDied { id }` for each. If the victim is the local player, the client adapter calls `World::respawn_player`, clears its prediction buffer/latched input and clock-sync/interpolation state, and calls `World::clear_bullets`, matching today's `respawn_local`/`load_current_level` behavior. If the victim is a remote player, the client adapter drops that remote view and its interpolation entry until the next `PlayerPos` arrives.
 
 There is no persistent "dead" state in `World`; death and respawn happen inside one tick, as today. Do not add a death timer in this refactor.
 
@@ -203,7 +203,7 @@ The client adapter builds a `RenderFrame` from:
 - active bullets from the local world;
 - the room whose level must be drawn (`frame.room`): the renderer no longer owns the level matrix, so the frame names the room (spec amendment B1, also recorded in the `RenderFrame` code block).
 
-`Renderer::draw(&RenderFrame)` sees no `World`, no cooldowns, no `seq` and no simulation internals. The renderer owns its own previous-frame state for local lerp. A `NullRenderer` is valid for headless mode.
+`Renderer::draw(&RenderFrame)` sees no `World`, no cooldowns, no `seq` and no simulation internals. The renderer owns its own previous-frame state for local lerp. A `NullRenderer` is valid for headless mode. A `Leave { id }` with `id != local` removes the remote view and its interpolation entry, exactly like a remote `PlayerDied`.
 
 ### Migration behavior
 
@@ -802,7 +802,7 @@ Adapter mapping (no new packets):
 | `RoomChangeResponse` | S→C one peer | From `SimulationOutput.room_changes`; client applies via `teleport_player` |
 | `BulletSpawn` | S→C broadcast | From `SimulationOutput.bullet_spawns`; client applies via `spawn_bullet` |
 | `PlayerDied` | S→C broadcast | From `SimulationOutput.player_hits`/`respawns` |
-| `Leave` | C→S | `World::remove_player`; adapter drops input state |
+| `Leave` | C→S and S→C broadcast | C→S when a client quits: `World::remove_player`, adapter drops input state. S→C when the server processes an inbound `Leave` or notices a peer time out: every remaining client drops that remote view and its interpolation entry |
 
 `server_tick` remains `World::tick()`; `server_time_ms` remains `TimeSource::now_ms()`. No full-state snapshots are sent. The existing `PlayerPos.last_seq` continues to mean "highest input seq applied for this player", sourced from `PlayerSnapshot.last_input_seq` (the `acked_inputs` event is the immediate per-tick acknowledgement and carries the same value when the player supplied a frame that tick).
 

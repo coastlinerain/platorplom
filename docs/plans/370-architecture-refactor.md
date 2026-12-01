@@ -1,7 +1,9 @@
 # Architecture Refactor: Deterministic Simulation Core + Adapter Ports — Implementation Plan
 
 - Status: implemented through Task 5 (revision 7 — seventh-review majors/minors resolved)
-  — **Tasks 0–5 (Phases 0–3c) implemented 2026-12-01**; Tasks 6–9 open
+  — **Tasks 0–5 (Phases 0–3c) implemented 2026-12-01**; Task 6 Boxes 6.1–6.4
+  (`server-adapter` core) implemented 2026-12-02; Task 6 Boxes 6.5–6.6 and
+  Tasks 7–9 open
   — Task 5 is code-complete but Box 5.3's file deletion is a handoff (this shell
   cannot delete files): `client/src/network/prediction.rs` still exists and
   `client/tests/local_world.rs::prediction_module_is_deleted` is the only red
@@ -2878,7 +2880,7 @@ Files: `Cargo.toml` (member),
 
 #### Box 6.1 — Crate, `StdTimeSource`, error mapping
 
-- [ ] done
+- [x] done
 - **Acceptance**: `server-adapter` package builds with the manifest above and
   carries `[lints] workspace = true`; `StdTimeSource` implements `TimeSource`
   (`now_ms` = UNIX epoch millis, `tick_dt` = `TICK_DT`); `TransportError` is the
@@ -2889,14 +2891,28 @@ Files: `Cargo.toml` (member),
   accident.
 - **Test**: `time_source.rs::fake_and_real_clock_identical_snapshot` (AC-27)
 - **Explain**
-  - What:
-  - Why:
-  - Rust concepts:
-  - Watch out:
+  - What: Added `clock::StdTimeSource` and re-exported it at the crate root.
+    `now_ms` returns `SystemTime::now()` since `UNIX_EPOCH` in milliseconds
+    (`unwrap_or(0)` on a pre-epoch clock); `tick_dt` returns the fixed
+    `simulation::config::TICK_DT`. `TransportError` is reused verbatim from
+    `simulation`; the adapter adds no error type of its own.
+  - Why: the adapter needs wall time for exactly one field,
+    `PlayerPos::server_time_ms`. Simulation state must never see it (AC-27), so
+    `tick_dt` is a constant and `step` receives no clock. The 15-line clock is
+    copied into `client-adapter` because the two adapter crates must not depend
+    on each other; the doc comment records the deliberate duplication.
+  - Rust concepts: trait implementation (`impl TimeSource for StdTimeSource`),
+    the `Send + Sync` supertraits on `TimeSource`, object-safe boxing
+    (`Box<dyn TimeSource>`), `Result::map`/`unwrap_or`, and `Duration::as_millis`
+    with an `as u64` narrowing cast.
+  - Watch out: `as_millis() as u64` truncates only after ~584 million years; the
+    real trap is `duration_since` returning `Err` for a system clock before the
+    epoch, which `unwrap_or(0)` turns into a non-panicking zero. Keep this file
+    behaviour-identical to `client-adapter`'s copy.
 
 #### Box 6.2 — `LaminarTransport`
 
-- [ ] done
+- [x] done
 - **Acceptance**: implements `NetworkTransport` for laminar: peer map
   (`SocketAddr` ↔ `PeerId`), `send`/`broadcast` postcard-encode once per
   broadcast (no per-peer re-serialize), `recv` drains `SocketEvent::Packet` and
@@ -2906,14 +2922,36 @@ Files: `Cargo.toml` (member),
 - **Test**: `server-adapter/tests/transport_contract.rs::laminar_transport_contract`
   (same five assertions as the in-memory contract test, AC-24)
 - **Explain**
-  - What:
-  - Why:
-  - Rust concepts:
-  - Watch out:
+  - What: `transport::LaminarTransport` owns a `laminar::Socket`, its bound
+    `SocketAddr`, a sorted `Vec<PeerId>` and two `HashMap`s
+    (`SocketAddr`↔`PeerId`). `bind`/`local_addr` wrap the socket;
+    `send`/`broadcast` postcard-encode once, enqueue one laminar packet per
+    target, then `manual_poll`; `recv` polls and drains every queued
+    `SocketEvent`, allocating a `PeerId` on first contact and forgetting peers on
+    `Disconnect`/`Timeout`. An unknown `send` peer is
+    `TransportError::Disconnected`.
+  - Why: this is the real-UDP implementation of the `NetworkTransport` port.
+    Polling manually from `send`/`recv` keeps the socket in this struct instead
+    of a background thread; a polling thread would force laminar's
+    `crossbeam-channel` endpoint types into the pinned manifest. Reliability is
+    preserved by packet variant, so `PlayerPos`/`PlayerInput` stay unreliable
+    and state-changing packets stay reliable-ordered.
+  - Rust concepts: trait implementation with a `Send` supertrait, owning a
+    non-`Clone` resource, `HashMap` entry/lookup, an ordered insert via
+    `binary_search` + `Vec::insert`, `Result`/`Option` with `?`,
+    `ok_or(TransportError::Disconnected)`, and exhaustive `match` on
+    `SocketEvent`. Iterating `0..self.peers.len()` with indexed access avoids
+    borrowing all of `self` while `send` needs `&mut self.socket`.
+  - Watch out: `peers()` returns a borrow, but `send` needs `&mut self`, so
+    callers (the adapter's Leave/diff paths) copy the ids into a `Vec` first.
+    `broadcast` encodes once and clones only the byte buffer per peer, never
+    re-serializing. Default laminar config is non-blocking, so `manual_poll`
+    does not block. Both `Disconnect` and `Timeout` must forget the address,
+    and the reliability mapping must stay aligned with the legacy `PacketIO`.
 
 #### Box 6.3 — `InputAccumulator`
 
-- [ ] done
+- [x] done
 - **Acceptance**: owns today's `apply_input`/`pending`/`max_seq` semantics:
   held flags overwrite, `jump`/`shoot` OR-latch until consumed, `max_seq` via
   `is_newer_seq`, `consume(player_id, seq) -> InputFrame` clears the latched
@@ -2922,14 +2960,31 @@ Files: `Cargo.toml` (member),
   and cleared after use.
 - **Test**: `input_accumulator.rs::*` (AC-34)
 - **Explain**
-  - What:
-  - Why:
-  - Rust concepts:
-  - Watch out:
+  - What: `accumulator::InputAccumulator` keeps three `BTreeMap`s: `pending`
+    (held flags + OR-latched edges), `seq` (highest accepted sequence) and
+    `room` (pending door request). `apply_input` overwrites held flags, ORs
+    `jump`/`shoot`, and promotes `seq` only through `is_newer_seq`.
+    `request_room` is latest-wins; `consume` returns an `InputFrame` with the
+    held flags, edges and pending room, then clears the edges and the room;
+    `reset` removes all three entries.
+  - Why: these are the exact `ServerWorld::apply_input`/`pending`/`max_seq`
+    semantics the shim had, lifted into the adapter so the pure simulation never
+    sees a latch. One consuming frame per player per tick is what `step`
+    expects; clearing edges prevents a held key from re-firing, while held
+    movement flags survive because they describe key state, not events.
+  - Rust concepts: `BTreeMap` (deterministic order), the `Entry` API
+    (`entry(..).or_default()`/`or_insert(0)`), `Copy` structs moved by value,
+    `Option::remove` as a take, `|=` boolean accumulation, and privacy (the maps
+    are fields, not public API).
+  - Watch out: `consume` must not clear `move_left`/`move_right`; only the
+    edge-latched `jump`/`shoot` are one-shot. It must return the `seq` the
+    caller passed (the adapter passes `max_seq`), because `max_seq` itself never
+    changes on consume. `reset` on an unknown id must be a no-op, and `max_seq`
+    for an unknown id is `0`.
 
 #### Box 6.4 — `ServerAdapter::tick_once` and packet mapping
 
-- [ ] done
+- [x] done
 - **Acceptance**: `tick_once` drains packets (`JoinRequest` → assign ID +
   `spawn_player` + `JoinResponse` to that peer; `PlayerInput` → accumulator;
   `RequestRoomChange` → next frame's `room` and the requesting `PeerId` stored
@@ -2991,10 +3046,36 @@ Files: `Cargo.toml` (member),
   tick_once_broadcasts_leave_on_disconnect, tick_once_disconnect_is_idempotent,
   packet_emission_order, tick_once_never_sleeps}` (AC-34, AC-37; R4-M4)
 - **Explain**
-  - What:
-  - Why:
-  - Rust concepts:
-  - Watch out:
+  - What: Added `adapter::ServerAdapter` (world, boxed transport, boxed clock,
+    `InputAccumulator`, `peer_players`, `room_requesters`, id allocator,
+    `last_output`, `removed`). `tick_once` drains inbound packets, drops peers
+    missing from `transport.peers()`, builds one frame per snapshot player,
+    calls `step` once, resets dead players' latches and emits the batch in the
+    pinned order. `disconnect` routes through the same `drop_peer` helper as an
+    inbound `Leave` or a vanished socket. `run` owns pacing; `tick_once` never
+    sleeps or reads `Instant`.
+  - Why: the server becomes one authority loop over the four ports. Emission
+    order is observable behavior: `PlayerDied` first lets the victim clear
+    bullets, the room response before `PlayerPos` lets a client adopt the new
+    room, and `BulletSpawn` last survives the death clear. `Leave` must be a
+    targeted `send` to the remaining peers because the transport has no
+    exclude-broadcast and the dropped peer must not be addressed.
+  - Rust concepts: trait objects (`Box<dyn NetworkTransport>`,
+    `Box<dyn TimeSource>`), disjoint-field borrows across a `&mut self` method,
+    `BTreeMap`/`BTreeSet` for deterministic bookkeeping, `.to_vec()` to end a
+    `peers()` borrow before a mutable `send`, `Result` propagation with `?`,
+    `Option` allocator (`Option<PlayerId>` instead of panicking on exhaustion),
+    `Copy` struct extraction from an indexed slice, and exhaustive packet
+    pattern matching.
+  - Watch out: the disappearance diff runs **after** the drain, and `drop_peer`
+    removes the peer map entry, so a `Leave` that already dropped the peer does
+    not announce twice; `removed` is the per-tick guard for any remaining race.
+    Stale `room_requesters` entries survive a cooldown-dropped request (intended:
+    the next request overwrites them) and are only removed when a response is
+    sent or the player leaves. A duplicate `JoinRequest` re-answers with the
+    existing assigned id instead of spawning a second player. Per-peer `send`
+    errors during a Leave are intentionally ignored, but a closed transport on
+    the draining/emission path propagates so `run` can exit.
 
 #### Box 6.5 — e2e drives `ServerAdapter::tick_once` through boxed ports
 
