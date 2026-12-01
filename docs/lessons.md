@@ -770,3 +770,35 @@ Running journal of Rust concepts encountered while building Rustvania.
 - **Where**: `ServerWorld::room_change_cooldown` (the transitional shadow) and the `update` loop that decrements it.
 - **What it is**: a cooldown is a counter, not a flag: `armed = config.room_change_cooldown_ticks` on every answered request (accept **or** reject) and `*cooldown = cooldown.saturating_sub(1)` once per tick. `saturating_sub` clamps at zero, so a zero stays zero without an `if` and the request window reopens exactly after `armed` ticks. The same pattern is what `step` does for `shoot_cooldown` and `room_change_cooldown` in phase 1.
 - **Gotcha / insight**: the tester added `shadow_room_cooldown_decrements_on_every_update` precisely because a flag would let one rejected request suppress every later request for the rest of the match. Also watch the tile arithmetic in staging: `solid_between` does `(y / TILE_SIZE).floor()`, so a bullet ray at exactly `y = 120.0` belongs to row 3, not row 2 — a test that stages bodies at `y = 100` and ticks twice ends up with its ray on a wall row and correctly reports a miss.
+
+## refactor: 370 architecture refactor — Task 5 (2026-12-01)
+
+### A snapshot is the only write hook (the client shim) (2026-12-01)
+
+- **Where**: `client/src/world/{game,lib}.rs` (`local_world: simulation::World`, `snapshot`, `stage_local*`), `client/src/network/world.rs`.
+- **What it is**: like the server shim, the client `World` delegates to a private `simulation::World`; the only way tests stage it is "clone `snapshot()`, mutate one `PlayerSnapshot`, `apply_snapshot`". `stage_local`, `stage_local_room` and `stage_local_grounded` each implement that recipe once, so no test reaches into `local_world`. Rendering and the e2e accessors read `simulation::snapshot(&self.local_world)` instead of a mutable `player` field.
+- **Gotcha / insight**: the client and server both keep a *second* copy of `Level` for rendering/drawing (the simulation `World` owns its private levels and exposes no `&Level`). That is deliberate at this stage: `Level` is static data and cloning it once at construction is cheaper than adding a borrow of all of `World`; `level_ref` repeats the legacy out-of-range fallback so a staged `(99,99)` cannot panic. A value snapshot also means the tick and other state travel with the clone, so staging one body never rewinds the world.
+
+### Predict-before-server exposes an out-of-band teleport (2026-12-01)
+
+- **Where**: `e2e/src/harness.rs` (`pending_room_changes` applied after `server.update`), `client/src/world/lib.rs::advance_local_input`.
+- **What it is**: the new tick order is predict → server update → drain/reconcile. The server shim's `apply_room_change` teleports **out of band** (before `step`), so in a one-tick harness the teleport happened *before* the movement step and the server walked `move_speed * TICK_DT` off the canonical entry. The harness now collects requests during the drain and calls `apply_room_change` after `server.update`, so the tick's last state change is the teleport — exactly `step` phase 3 (movement) → phase 4 (room change) in the future `ServerAdapter`.
+- **Gotcha / insight**: this is a shim artefact, not a client bug: the production adapter will pass `room: Some(..)` on the `InputFrame` and `step` applies movement before the room phase, so no out-of-band second update path survives. The lesson is that moving test orchestration from "request sent on tick N, answered on tick N+1" to "same-tick" changes *when* an out-of-band mutation lands relative to the owned update; emulate the target ordering in the harness rather than relaxing an assertion.
+
+### Three disjoint `&mut` borrows into one reconciliation (2026-12-01)
+
+- **Where**: `client/src/network/world.rs::apply_own_player_pos` (`reconcile(&mut world.local_world, &mut world.input_buffer, &mut world.last_acked_seq, &correction)`).
+- **What it is**: `reconcile` needs the local `World`, the ring buffer and the ack as three independent mutable places. Borrowing `world.local_world`, `world.input_buffer` and `world.last_acked_seq` directly is legal because they are disjoint fields; writing `world.reconcile()` would borrow all of `World` and conflict. `PlayerCorrection` is built before the call and passed by reference, so the packet fields are copied into a small `Copy`-ish value first.
+- **Gotcha / insight**: the stale check is done *in the caller* (`is_newer_seq`) as well as inside `reconcile`; the caller version exists so a stale `PlayerPos` cannot adopt a room either. The solid-rect guard lives inside `reconcile` (`apply_correction`), which is why the ack advances even when the body is not moved — removing the client pre-check is what makes the old "stuck ack" bug impossible. A room change detected after reconcile (`snapshot_room() != before`) must clear the ring, or old-room inputs replay into the new level.
+
+### `mod` pruning and the file-deletion handoff (2026-12-01)
+
+- **Where**: `client/src/network/mod.rs` (no `pub mod prediction;`), `client/tests/local_world.rs::prediction_module_is_deleted`.
+- **What it is**: removing a `mod` declaration makes a file *unreachable* — it is no longer compiled, no longer linted as part of the crate, and every `crate::network::prediction::…` path fails to resolve. The source file can sit on disk indefinitely without affecting the build. A process gate that asserts the file's absence (`Path::exists`) is a separate concern from "the code is gone": the module tree is clean while the file still exists.
+- **Gotcha / insight**: this shell is not allowed to `rm`/`git rm`, so the honest state is "module pruned, file remains, deletion gate red". Do not weaken the gate; hand the exact path to the orchestrator. The gate also demonstrates why tests should distinguish "no references" (a source-text scan) from "file absent" (a filesystem check) — the first passes as soon as imports move, the second only after the delete.
+
+### A local trait to genericise the camera over two `Level` types (2026-12-01)
+
+- **Where**: `client/src/camera.rs` (`pub trait LevelBounds`, `impl LevelBounds for game::level::Level`, `impl LevelBounds for simulation::level::Level`), `GameCamera::update<L: LevelBounds>`.
+- **What it is**: the camera only needs `pixel_width`/`pixel_height`, so a small local trait expresses that bound and one generic `update` accepts either the legacy `game` level or the new `simulation` level. The impls are legal under the orphan rule because `LevelBounds` is local, even though both `Level` types are foreign.
+- **Gotcha / insight**: inside `impl LevelBounds for Level`, `self.pixel_width()` resolves to the **inherent** method (inherent methods win over trait methods in method resolution), so the impl is not infinitely recursive — but spelling it out in a comment saves the next reader. The alternative (duplicating the camera maths per level type) is worse than a 6-line trait; the trait is deliberately *not* exported beyond the client crate.

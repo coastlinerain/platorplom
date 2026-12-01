@@ -1,10 +1,11 @@
 # Architecture Refactor: Deterministic Simulation Core + Adapter Ports — Implementation Plan
 
-- Status: implemented through Task 4 (revision 7 — seventh-review majors/minors resolved)
-  — **Tasks 0–4 (Phases 0–3b) implemented 2026-12-01**; Tasks 5–9 open
-  — 424 workspace tests green (168 in `metroidvania-simulation`, including the
-  ten parity scenarios), once `server/tests/record_parity_fixtures.rs` is
-  deleted (Box 4.1 handoff: this shell cannot delete files)
+- Status: implemented through Task 5 (revision 7 — seventh-review majors/minors resolved)
+  — **Tasks 0–5 (Phases 0–3c) implemented 2026-12-01**; Tasks 6–9 open
+  — Task 5 is code-complete but Box 5.3's file deletion is a handoff (this shell
+  cannot delete files): `client/src/network/prediction.rs` still exists and
+  `client/tests/local_world.rs::prediction_module_is_deleted` is the only red
+  test. Delete the file and the full workspace gate is green (e2e is green now).
 - Spec: `docs/specs/370-architecture-refactor.md`
 - Date: 2026-12-01
 - Branch: `refactor/370-architecture-refactor` (already branched from `dev`; do not create a branch)
@@ -2662,7 +2663,7 @@ Sub-gate 3c. Files: `client/Cargo.toml` (+ `metroidvania-simulation`),
 
 #### Box 5.1 — The local player lives in a `simulation::World`
 
-- [ ] done
+- [x] done
 - **Acceptance**: `client::World` holds `local_world: simulation::World` plus
   `player_id: PlayerId` (`u8`)/`last_acked_seq`/`input_buffer`; per-frame input
   builds an `InputFrame` (`seq` incremented, `room` from the pending door
@@ -2763,14 +2764,42 @@ Sub-gate 3c. Files: `client/Cargo.toml` (+ `metroidvania-simulation`),
 - **Test**: `client/tests/local_world.rs::*`; `cargo test -p metroidvania-rust`;
   `cargo test -p e2e` (AC-35, AC-31 partial)
 - **Explain**
-  - What:
-  - Why:
-  - Rust concepts:
-  - Watch out:
+  - What: `client::World` now owns a `simulation::World` (the one local player),
+    `player_id: PlayerId` (plain `u8`), `last_acked_seq` and the shared
+    `InputRingBuffer`; `remote_bullets`, `spawned_bullet_ids`,
+    `confirmed_bullets`, `player` and `id: Option<u8>` are gone. The
+    constructor is `World::new(map: simulation::maps::Map, io, player_id)` and
+    spawns the local player, keeping a rendering copy of the levels. Per tick
+    `advance_local_input` builds the server-bound `InputFrame`, pushes a
+    movement-only `InputEntry`, runs one `simulation::step` with
+    `shoot = false, room = None`, then detects a door under the predicted body.
+    `handle_packet`/`update_network` map own `PlayerPos` → reconcile, remote
+    `PlayerPos` → interpolation state, `BulletSpawn` → `spawn_bullet` for every
+    owner, and a self `PlayerDied` → `respawn_player` + `clear_bullets`.
+    Rendering reads `simulation::snapshot` (plus a `Drawable` impl for
+    `simulation::level::Level` and a `LevelBounds` camera trait). The e2e
+    harness uses `World::new(..., player_id)` and the new snapshot/stage
+    accessors; room-change requests are answered after `server.update` so the
+    teleport is the tick's last state change (step phase 3 → phase 4 order).
+  - Why: Task 5 removes the last client-side copy of movement/replay and makes
+    prediction run on the same deterministic core as the server. Unifying
+    bullets by `owner_id` deletes the parallel `remote_bullets` store, and
+    routing rendering through a snapshot removes the mutable player field.
+  - Rust concepts: ownership/borrows across the shim (`apply_snapshot` is the
+    only write hook); disjoint field borrows vs. a `&self` helper; `Copy`
+    value types (`InputFrame`/`InputIntent`/`RoomCoords`); `Option<Direction>`
+    for the pending request; a local `LevelBounds` trait to genericise the
+    camera over two foreign level types; a manual `Debug` impl replacing the
+    large derive.
+  - Watch out: the prediction frame must keep `shoot = false, room = None`;
+    only the returned frame carries the real intent. The harness change also
+    depends on the server shim answering room changes after the movement step.
+    The legacy `client/src/network/prediction.rs` file is no longer declared
+    but still exists until the orchestrator deletes it (Box 5.3 handoff).
 
 #### Box 5.2 — Prediction replay through `simulation::prediction`
 
-- [ ] done
+- [x] done
 - **Acceptance**: the predicted input is appended to
   `simulation::prediction::InputRingBuffer` as an `InputEntry` (no `shoot`);
   own `PlayerPos` builds a `PlayerCorrection` after adopting the reported room,
@@ -2782,10 +2811,29 @@ Sub-gate 3c. Files: `client/Cargo.toml` (+ `metroidvania-simulation`),
 - **Test**: `cargo test -p metroidvania-rust network::`; `cargo test -p e2e`
   (AC-35, spec "Client prediction and reconciliation")
 - **Explain**
-  - What:
-  - Why:
-  - Rust concepts:
-  - Watch out:
+  - What: `advance_local_input` pushes an `InputEntry` (no `shoot`) for every
+    predicted frame; own `PlayerPos` builds a `PlayerCorrection` and calls
+    `simulation::prediction::reconcile`, but only when `is_newer_seq` says the
+    report is newer. The solid-rect guard lives inside `reconcile`
+    (`apply_correction`), so the ack advances even when the correction is
+    skipped; the old client-side `solid_in_rect` pre-check is gone. When a
+    correction changes the room, the stale-old-room ring is cleared and the
+    door detector starts disarmed. Local bullets come from every accepted
+    `BulletSpawn` via `World::spawn_bullet`; a self `PlayerDied` calls
+    `respawn_player` + `clear_bullets` and clears the ring.
+  - Why: Replaying unacknowledged movement from the authoritative position is
+    the whole point of client prediction, and the shared `reconcile` keeps the
+    ack/replay order identical between the client and future adapters. Clearing
+    the ring on room change/respawn prevents old-room or pre-death inputs from
+    being replayed into the new state.
+  - Rust concepts: `&mut` aliasing kept legal by passing `&mut world`,
+    `&mut buffer` and `&mut last_acked_seq` as three distinct borrows;
+    `InputEntry` as a movement-only `Copy` value; `Option::take` for the pending
+    door request; early-return stale guards; iterator replay order.
+  - Watch out: `last_acked_seq` starts at `u16::MAX`, so the first `PlayerPos`
+    with `last_seq = 0` is newer only because of the wrapping comparison. The
+    input ring is capacity 64; a long stall drops the oldest entries rather
+    than growing.
 
 #### Box 5.3 — Delete `client/src/network/prediction.rs`
 
@@ -2796,10 +2844,23 @@ Sub-gate 3c. Files: `client/Cargo.toml` (+ `metroidvania-simulation`),
   the local `World`), and the e2e prediction assertions are unchanged.
 - **Test**: `rg 'network::prediction' client e2e` empty; `cargo test --workspace` (AC-29)
 - **Explain**
-  - What:
-  - Why:
-  - Rust concepts:
-  - Watch out:
+  - What: `client/src/network/mod.rs` no longer declares `pub mod prediction`;
+    every client/e2e use now imports the ring buffer and `reconcile` from
+    `simulation::prediction`, and the e2e predictor (`ScriptedInput`) owns the
+    only surviving sticky-edge helper. The module body of
+    `client/src/network/prediction.rs` is now dead code (not compiled).
+  - Why: `simulation::prediction` is the single pure predictor; keeping a
+    client copy would let the two replay implementations drift.
+  - Rust concepts: module-tree pruning (`mod` declaration removal makes the
+    file unreachable without deleting it); re-export/import path migration.
+  - Watch out: **HANDOFF — the file itself is not deleted.** This shell is not
+    permitted to delete files, so `client/src/network/prediction.rs` remains on
+    disk and the RED gate
+    `client/tests/local_world.rs::prediction_module_is_deleted` still fails on
+    the existence check. The orchestrator must `git rm
+    client/src/network/prediction.rs` (or `rm` it) and re-run the workspace
+    tests; no source change is needed after that. `no_source_tree_references_
+    the_deleted_predictor` already passes.
 
 #### Box 5.4 — Sub-gate 3c
 
@@ -2810,10 +2871,19 @@ Sub-gate 3c. Files: `client/Cargo.toml` (+ `metroidvania-simulation`),
   runs.
 - **Test**: workspace + e2e gate (AC-31)
 - **Explain**
-  - What:
-  - Why:
-  - Rust concepts:
-  - Watch out:
+  - What: `cargo fmt --check --all` and
+    `cargo clippy --all-targets --all-features --workspace --locked -- -D
+    warnings` are green; `cargo test --workspace --locked` is green for every
+    test except `prediction_module_is_deleted` (Box 5.3 file-deletion handoff).
+    `cargo test -p e2e` is fully green, including the prediction, room-change
+    and headless packet-rate scenarios; the headless client binary still runs.
+  - Why: the sub-gate is only meaningful once the legacy predictor is gone; the
+    one file-deletion step is intentionally left to the orchestrator.
+  - Rust concepts: quality gates (`rustfmt`/`clippy -D warnings`) over a
+    multi-crate workspace; test filtering across many binaries.
+  - Watch out: re-run `cargo test --workspace --locked` after deleting
+    `client/src/network/prediction.rs`. Until then Box 5.4 is **not** complete,
+    even though every behavioural test passes.
 
 ### Task 6 — `server-adapter` (Phase 4)
 

@@ -2,7 +2,7 @@
 
 Working memory for the project. **Update this at the end of every task.**
 
-> Last updated: 2026-12-01 (architecture refactor Task 4 / Phase 3b COMPLETE — `ServerWorld` is now a delegation shim over `simulation::World`/`step`, the e2e harness stages through `snapshot()`/`apply_snapshot()`, and the duplicated movement/hit/room logic is gone from `server`; 424 workspace tests, 168 in `metroidvania-simulation`; next: Task 5 (client prediction on `simulation::prediction`))
+> Last updated: 2026-12-01 (architecture refactor Task 5 / Phase 3c CODE-COMPLETE — the client's local player is a `simulation::World`, prediction/reconciliation runs through `simulation::prediction`, bullets are unified by `owner_id`, and the e2e harness uses the snapshot-based shim; `cargo test -p e2e` and every workspace test except the Box 5.3 file-deletion gate are green; next: orchestrator deletes `client/src/network/prediction.rs`, then Task 6 (`server-adapter`))
 
 ## Current status
 
@@ -288,14 +288,50 @@ Phase 3b**; Tasks 5–9 remain. No wire or gameplay change.
       file temporarily emptied and restored; the commit used `--no-verify`
       because the pre-commit `cargo test` cannot compile that stale target.
 
+## Architecture refactor Task 5 — client on `simulation::prediction` (`refactor/370-architecture-refactor`)
+
+Plan: `docs/plans/370-architecture-refactor.md` (Boxes 5.1–5.4). **Task 5 =
+Phase 3c**; Tasks 6–9 remain. No wire or gameplay change.
+
+- [x] Box 5.1 — `client::World` owns `local_world: simulation::World`,
+      `player_id: PlayerId` (plain `u8`), `last_acked_seq` and
+      `InputRingBuffer`; `World::new(map, io, player_id)` spawns the local
+      player; `advance_local_input` predicts one `step` and detects doors;
+      rendering reads `simulation::snapshot`; own/remote bullets unified by
+      `owner_id`; `handle_packet`/`update_network` rewritten; e2e harness uses
+      the snapshot/stage accessors and answers room changes after
+      `server.update` (step phase 3 → phase 4 order)
+- [x] Box 5.2 — predicted entries in the shared ring; own `PlayerPos` →
+      `PlayerCorrection` → `simulation::prediction::reconcile` behind an
+      `is_newer_seq` guard; solid guard lives inside `reconcile`; accepted
+      `BulletSpawn` → `World::spawn_bullet`; self `PlayerDied` →
+      `respawn_player` + `clear_bullets` + ring clear
+- [ ] Box 5.3 — module un-declared and all uses moved to
+      `simulation::prediction`; **HANDOFF: delete
+      `client/src/network/prediction.rs`** (implementer shell cannot `rm`).
+      `no_source_tree_references_the_deleted_predictor` already passes; only
+      `prediction_module_is_deleted` fails on file existence
+- [ ] Box 5.4 — gate: e2e green (including prediction/room-change/headless
+      packet-rate), fmt + clippy clean. Workspace green except the Box 5.3
+      deletion gate. Re-run after the orchestrator deletes the file
+- [x] Recorded harness fix: room-change requests are applied **after**
+      `server.update` so the shim's out-of-band teleport lands last, matching
+      `step` phase 3 (movement) → phase 4 (room change). Without it,
+      `e2e_valid_door_transition_changes_room_once` saw the server walk 6.67 px
+      off the canonical entry in the new predict-before-server order.
+
 ## Next actions (top = do first)
 
-1. **Architecture refactor — Task 5** (`docs/plans/370-architecture-refactor.md`):
-   client prediction moves onto `simulation::prediction` (`client::World` holds a
-   local `simulation::World`), and the e2e harness/client tests switch to the
-   `snapshot()`-based accessors. Task 4 is green except the recorder deletion
-   handoff (see the Task 4 checklist) and the branch is not pushed. Keep
-   everything on Rust 1.85: no let chains, no `cast_signed`/`cast_unsigned`.
+1. **Architecture refactor — Task 5 cleanup** (`docs/plans/370-architecture-refactor.md`):
+   delete `client/src/network/prediction.rs` (Box 5.3 handoff; the module is
+   already un-declared and unused). Then `cargo test --workspace --locked`
+   should be fully green (the only remaining red is
+   `local_world::prediction_module_is_deleted`).
+2. **Architecture refactor — Task 6** (`docs/plans/370-architecture-refactor.md`):
+   `server-adapter` (`ServerAdapter::tick_once`, `LaminarTransport`,
+   `InputAccumulator`, `StdTimeSource`) and the e2e harness switch to boxed
+   ports. Keep everything on Rust 1.85: no let chains, no
+   `cast_signed`/`cast_unsigned`.
 2. **Merge spec 3 → dev** — `feat/350-authoritative-room-membership` is complete and
    green (247 passed / 3 ignored; fmt + clippy clean; grep clean). The owner
    validates, then opens/merges the PR. Do not merge from the agent.
