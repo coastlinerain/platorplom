@@ -2,7 +2,7 @@
 
 Working memory for the project. **Update this at the end of every task.**
 
-> Last updated: 2026-11-26 (authoritative-room-membership COMPLETE — door graph + RequestRoomChange/RoomChangeResponse; 247 tests green after QA fix batch; ADR-0004; spec 3 of netcode-hardening roadmap)
+> Last updated: 2026-12-01 (architecture refactor Task 0 / Phase 0 COMPLETE — Rust 1.85.0 pinned, `Direction` moved to `protocol`; 253 tests green on the pinned toolchain; next: Task 1 (`simulation` skeleton))
 
 ## Current status
 
@@ -138,9 +138,38 @@ Working memory for the project. **Update this at the end of every task.**
 - [x] 247 passed / 0 failed / 3 ignored; fmt + clippy clean; grep clean
 - [x] ADR-0004 accepted (11 decisions; M2 latency limitation recorded)
 
+## Architecture refactor Task 0 — protocol layering (`refactor/370-architecture-refactor`)
+
+Plan/spec: `docs/plans/370-architecture-refactor.md` (Tasks 0–9),
+`docs/specs/370-architecture-refactor.md`. **Task 0 = Phase 0 only**; Tasks 1–9
+remain.
+
+- [x] Box 0.1 — `rust-toolchain.toml` pins 1.85.0 (+rustfmt/clippy); `rust-version
+      = "1.85"` in all five manifests; pinned `glam`/`laminar`/`macroquad` forms
+- [x] Box 0.1 precondition (unplanned, recorded) — let-chain sites rewritten for
+      1.85 (`client/src/app.rs`, `client/src/network/interpolation.rs`,
+      `client/src/world/game.rs`, `e2e/tests/packet_log_rate.rs`) and `fontdue`
+      pinned down to 0.9.3 in `Cargo.lock` (0.9.5 needs 1.87)
+- [x] Box 0.2 — CI `quality` job on `dtolnay/rust-toolchain@1.85.0` +
+      `cargo test --workspace --locked`; byte fixture already recorded by the
+      tester (`7f11b31`)
+- [x] Box 0.3 — `Direction` moved to `protocol/src/direction.rs`, publicly
+      re-exported; `protocol` no longer depends on `game`; `game` depends on
+      `protocol` and re-exports `Direction` transitionally (deleted in Task 9)
+- [x] Box 0.4 — gate green on 1.85.0: 253 passed / 0 failed; fmt clean; clippy
+      `--all-targets --all-features --workspace -D warnings` clean;
+      `cargo tree -p protocol --depth 1 -e normal` = `protocol -> serde`
+- [ ] Handoff: CI `quality` run on the branch (orchestrator pushes)
+- [ ] Next: Task 1 — create `simulation` alongside `game` (Boxes 1.1–1.6)
+
 ## Next actions (top = do first)
 
-1. **Merge spec 3 → dev** — `feat/350-authoritative-room-membership` is complete and
+1. **Architecture refactor — Task 1** (`docs/plans/370-architecture-refactor.md`):
+   create `simulation` (manifest + module skeleton, copy pure modules + tests
+   verbatim, purity CI job). Task 0 is green but the branch is not pushed.
+   Open question to settle first: Task 1's new code must also build on 1.85.0 —
+   no let chains in `simulation`.
+2. **Merge spec 3 → dev** — `feat/350-authoritative-room-membership` is complete and
    green (247 passed / 3 ignored; fmt + clippy clean; grep clean). The owner
    validates, then opens/merges the PR. Do not merge from the agent.
 2. **Spec 4 — `fix/reconciliation-replay-dt`** (next roadmap item) — replay dt
@@ -309,4 +338,17 @@ Working memory for the project. **Update this at the end of every task.**
   `coords`-spoof cheat) — both recorded as follow-ups, not blockers. ADR-0003
   accepted (hitscan, impact-x bullet, global respawn, ignored inbound, no room
   filter). Branch is stacked on `refactor/330-remove-pve-enemies` (PR #8) — merge order
-  pending (Next actions #1).
+  pending (Next actions #1).- (370 Task 0 complete) Phase 0 protocol layering landed in 3 commits
+  (`4a8ba06` let-chain portability, `ccbc4f3` Box 0.1+0.3, `61ce515` Box 0.2 CI).
+  **Spec D1/AC-39/AC-40 pin Rust 1.85.0, and the workspace did not build on it.**
+  Two independent causes, both fixed: (a) let chains in 5 sites are stable only
+  from **1.88** (spec assumed 1.85 = edition-2024 minimum was enough), rewritten
+  as `let ... else`/nested `if let`/`match`; (b) `fontdue` 0.9.5 (via `macroquad`)
+  calls `u8::cast_signed` (stable 1.87) and declares no `rust-version`, so the
+  MSRV-aware resolver could not avoid it — pinned to 0.9.3. `postcard` also
+  re-resolved 1.2.0 → 1.1.3 (the pinned version) under `rust-version = "1.85"`.
+  **Consequence for the rest of the refactor:** every new crate/test must build on
+  1.85 — no let chains, no `cast_signed`/`cast_unsigned`, no post-1.85 std APIs.
+  If that constraint turns out to be wrong for the real target, the alternative is
+  a spec revision bumping D1/AC-39/AC-40 to ≥1.88 (the repo previously built with
+  `stable`, currently 1.100). Do not "fix" it locally per task.

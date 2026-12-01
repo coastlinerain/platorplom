@@ -1,6 +1,7 @@
 # Architecture Refactor: Deterministic Simulation Core + Adapter Ports — Implementation Plan
 
 - Status: draft (revision 7 — seventh-review majors/minors resolved)
+  — **Task 0 (Phase 0) implemented 2026-12-01**, all other tasks open
 - Spec: `docs/specs/370-architecture-refactor.md`
 - Date: 2026-12-01
 - Branch: `refactor/370-architecture-refactor` (already branched from `dev`; do not create a branch)
@@ -1446,7 +1447,7 @@ Files: `rust-toolchain.toml`, every `*/Cargo.toml`, `.github/workflows/ci.yml`,
 
 #### Box 0.1 — Pin the toolchain and every manifest
 
-- [ ] done
+- [x] done
 - **Acceptance**: `rust-toolchain.toml` pins `channel = "1.85.0"` with `rustfmt`
   and `clippy`; every crate manifest declares `rust-version = "1.85"`;
   `glam = { version = "0.27", features = ["serde"] }`, `laminar = "0.5.0"` and
@@ -1456,15 +1457,40 @@ Files: `rust-toolchain.toml`, every `*/Cargo.toml`, `.github/workflows/ci.yml`,
   Box 0.2, both commits land before anything else).
 - **Test**: no new test; `cargo metadata --format-version 1` includes
   `rust_version` for every workspace package.
+- **Note (deviation, recorded).** `cargo build --workspace` on 1.85.0 was red for
+  two reasons the plan did not anticipate, both fixed in this box:
+  1. five `if let ... && let ...` sites (let chains, stable only from **1.88**)
+     in `client/src/app.rs`, `client/src/network/interpolation.rs`,
+     `client/src/world/game.rs` and `e2e/tests/packet_log_rate.rs`; rewritten as
+     `let ... else` / nested `if let` / `match` with identical control flow;
+  2. `fontdue` 0.9.5 (transitive via `macroquad`) calls `u8::cast_signed`,
+     stable only from 1.87, and declares no `rust-version`, so the MSRV-aware
+     resolver cannot avoid it; pinned down to 0.9.3 in `Cargo.lock`.
+  Both are prerequisites for the pin, not behaviour changes.
 - **Explain**
-  - What:
-  - Why:
-  - Rust concepts:
-  - Watch out:
+  - What: new `rust-toolchain.toml` (`channel = "1.85.0"`, `profile = "minimal"`,
+    `components = ["rustfmt", "clippy"]`); `rust-version = "1.85"` in all five
+    manifests; every `glam` entry rewritten to
+    `glam = { version = "0.27", features = ["serde"] }`; `laminar = "0.5.0"` and
+    `macroquad = "0.4.14"` confirmed (no `"0.5"` shorthand); the five let-chain
+    sites rewritten; `Cargo.lock` re-resolved (`postcard` 1.1.3, `fontdue` 0.9.3).
+  - Why: spec D1/AC-40 make 1.85.0 the build compiler, and AC-5 makes it the
+    compiler the postcard fixtures were recorded on. A pin that cannot build the
+    workspace is not a pin, so the two MSRV breaks had to be fixed in the same
+    commit as the pin.
+  - Rust concepts: MSRV (`rust-version` is manifest metadata; the actual feature
+    set comes from the selected toolchain); feature gates are per compiler, not
+    per manifest, which is why let chains needed a source rewrite; `let ... else`
+    for refutable destructuring; Cargo's v3 (MSRV-aware) resolver; `[features]`
+    unification for `glam/serde`.
+  - Watch out: the lockfile downgrade is a *downgrade* forced by the pin (the
+    non-goal forbids upgrades, not MSRV fixes) and CI now enforces it through
+    `--locked`. `macroquad` stays 0.4.16 from the pre-existing lock, and
+    `glam/serde` is enabled but unused until `simulation` snapshots `Vec2`.
 
 #### Box 0.2 — Pin the CI quality job (AC-39), then record the pre-move wire bytes
 
-- [ ] done
+- [x] done
 - Two commits in this box; the CI one lands first.
 - **Step 1 (AC-39, B5).** Edit `.github/workflows/ci.yml`:
   `dtolnay/rust-toolchain@stable` → `dtolnay/rust-toolchain@1.85.0` (keep
@@ -1485,15 +1511,30 @@ Files: `rust-toolchain.toml`, every `*/Cargo.toml`, `.github/workflows/ci.yml`,
   literals; the assertion tests pass against the pre-move implementation.
 - **Test**: CI job `quality` (AC-39);
   `protocol/tests/direction_bytes.rs::{direction_variants_bytes,request_room_change_bytes}` (AC-5)
+- **Status note.** Step 2 was landed by the `tester` in `7f11b31`
+  (`protocol/tests/direction_bytes.rs`, recorded from the pre-move
+  `game::room_graph::Direction`); step 1 landed here in `61ce515`. The local CI
+  run cannot be reproduced here — the branch push is the orchestrator's job — so
+  the CI-green half of the acceptance is handed off (see Box 0.4).
 - **Explain**
-  - What:
-  - Why:
-  - Rust concepts:
-  - Watch out:
+  - What: `dtolnay/rust-toolchain@stable` → `dtolnay/rust-toolchain@1.85.0`
+    (same `components: rustfmt, clippy`), and `cargo test --workspace` →
+    `cargo test --workspace --locked`. `direction_bytes.rs` holds the recorded
+    literals plus the `#[ignore]`d `dump_recorded_bytes` helper that prints them.
+  - Why: a toolchain pin that CI ignores is decoration; `--locked` makes the
+    re-resolved lockfile an assertion instead of a suggestion, which is what
+    keeps the fixture bytes reproducible.
+  - Rust concepts: `Cargo.lock` as a reproducibility artifact (`--locked` fails
+    the build instead of silently re-resolving); `#[ignore]` as a "recording
+    helper" that is compiled but skipped by default; postcard fieldless-enum
+    encoding (varint of the variant index).
+  - Watch out: the dump helper prints `North: [00] … West: [03]` and
+    `RequestRoomChange { id: 7, East }: [07 07 02]`, i.e. exactly the recorded
+    literals after the move as well. The CI run itself is unverified locally.
 
 #### Box 0.3 — Move `Direction` to `protocol`, drop the `game` dependency
 
-- [ ] done
+- [x] done
 - **Acceptance**, in this order, **one commit**:
   1. `protocol/src/direction.rs` holds the enum copied verbatim (derive set,
      variant order, N/S/E/W); `protocol/src/lib.rs` does
@@ -1516,25 +1557,67 @@ Files: `rust-toolchain.toml`, every `*/Cargo.toml`, `.github/workflows/ci.yml`,
      with identical bytes.
 - **Test**: `cargo test -p protocol` (AC-4, AC-5);
   `protocol/tests/round_trip.rs::protocol_has_no_game_dependency`
+- **Status note.** Steps 1–4 landed in one commit (`ccbc4f3`, shared with Box 0.1
+  because the `game ↔ protocol` edge swap is atomic). Step 4 needed no edit here:
+  the `tester` had already pointed both `protocol/tests` files at
+  `protocol::Direction` in `7f11b31`; `protocol` never listed `game` as a
+  dev-dependency. `cargo tree -p protocol --depth 1 -e normal` is
+  `protocol -> serde` only.
 - **Explain**
-  - What:
-  - Why:
-  - Rust concepts:
-  - Watch out:
+  - What: new `protocol/src/direction.rs` with the enum copied verbatim
+    (`Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize`;
+    N/S/E/W in that order); `protocol/src/lib.rs` replaces
+    `use game::room_graph::Direction;` with `mod direction; pub use
+    direction::Direction;`; `protocol/Cargo.toml` drops `game`;
+    `game/Cargo.toml` gains `protocol`; `game/src/room_graph.rs` replaces the
+    enum with the transitional `pub use protocol::Direction;` (deleted in Task 9).
+  - Why: `protocol` needed `game` only to name the room direction inside
+    `RequestRoomChange`, which put the whole simulation/rendering crate (and
+    `glam`) below the wire crate (AC-4, B2). Moving the enum down makes the graph
+    one-way, `game -> protocol`, with no behaviour or byte change (AC-5).
+  - Rust concepts: module privacy versus re-export (`mod direction;` keeps the
+    module private, `pub use` publishes only the type); cross-crate `pub use` as
+    a type alias — `game::room_graph::Direction` and `protocol::Direction` are the
+    same nominal type, so no `From`/conversion and no call-site churn; derive
+    macros carrying the serde impls to the new module; variant order as a wire
+    contract.
+  - Watch out: reordering the variants would silently change the wire format even
+    though everything still compiles — `direction_bytes.rs` pins
+    `00 01 02 03` and `07 07 02`. The re-export is transitional: when Task 9
+    deletes `game`, every `game::room_graph::Direction` import must move to
+    `protocol::Direction` in the same change.
 
 #### Box 0.4 — Task 0 gate
 
-- [ ] done
+- [x] done
 - **Acceptance**: `cargo test --workspace` green (including `e2e`),
   `cargo fmt --check --all`, `cargo clippy --all-targets --workspace -- -D warnings`;
   `cargo tree -p protocol` has no `game`; the byte fixture is unchanged; the CI
   `quality` job is green on 1.85.0.
 - **Test**: workspace gate + `protocol/tests/direction_bytes.rs` (AC-39 partial)
+- **Result.** `cargo test --workspace --locked` on 1.85.0: **253 passed, 0 failed**
+  (plus the ignored recording/`quality_gates`/`reconciliation_bullet` helpers);
+  `cargo fmt --check --all` clean; `cargo clippy --all-targets --all-features
+  --workspace -- -D warnings` clean; `rustc --version` = 1.85.0;
+  `cargo tree -p protocol --depth 1 -e normal` = `protocol -> serde`;
+  `direction_bytes.rs` is unchanged apart from running post-move.
+  **Handoff:** the CI `quality` job cannot be observed from here (pushing the
+  branch is the orchestrator's job) — everything the job runs is green locally on
+  the pinned toolchain.
 - **Explain**
-  - What:
-  - Why:
-  - Rust concepts:
-  - Watch out:
+  - What: no code change; this box is the gate run plus the Task 0 Explain notes.
+  - Why: the plan's hard rule 3 — never leave a task boundary red — so Boxes 0.1–
+    0.3 were only accepted after the whole workspace (including the `e2e`
+    behaviour net) passed on the pinned compiler.
+  - Rust concepts: `--locked` as a reproducibility check; `--all-targets` so test
+    and bench targets are linted too; clippy driven through `-D warnings` so a
+    lint is a build failure; `cargo tree -e normal` to check the dependency graph
+    that ships rather than the dev graph.
+  - Watch out: `cargo test --workspace` includes `e2e/tests/toolchain_gates.rs`,
+    which greps `rust-toolchain.toml`, the five manifests and `ci.yml` — editing
+    any of those pins fails a test, not just review. The `postcard`/`fontdue`
+    downgrades are visible in `Cargo.lock`; they are MSRV fixes, not feature
+    changes.
 
 ### Task 1 — Create `simulation` alongside `game` (Phase 1)
 
