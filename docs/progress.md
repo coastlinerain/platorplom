@@ -2,7 +2,7 @@
 
 Working memory for the project. **Update this at the end of every task.**
 
-> Last updated: 2026-12-02 (architecture refactor Task 6 Boxes 6.1–6.4 CODE-COMPLETE — `server-adapter` now has `StdTimeSource`, `LaminarTransport`, `InputAccumulator` and `ServerAdapter::tick_once` with the pinned packet order and bidirectional `Leave`; 18 server-adapter tests + full workspace green; next: Boxes 6.5–6.6 (`e2e` switch to boxed ports + `ServerWorld` shim removal))
+> Last updated: 2026-12-02 (architecture refactor Task 6 Boxes 6.5–6.6 CODE-COMPLETE — the e2e harness now drives `ServerAdapter::tick_once` through `SharedLoopback`/`SharedClock`, the server binary is a thin `ServerAdapter` shell returning `ExitCode`, and the packet-log helper moved into `server-adapter`; 6.6's three file deletions are an orchestrator handoff; next: delete the shim files, then Box 6.7 gate and Task 7 (`client-adapter`))
 
 ## Current status
 
@@ -320,9 +320,8 @@ Phase 3c**; Tasks 6–9 remain. No wire or gameplay change.
 ## Architecture refactor Task 6 — `server-adapter` core (`refactor/370-architecture-refactor`)
 
 Plan: `docs/plans/370-architecture-refactor.md` (Boxes 6.1–6.6). **Task 6 =
-Phase 4**; Boxes 6.1–6.4 are implemented here, Boxes 6.5–6.6 remain. The
-production server binary (the `ServerWorld` shim) is untouched; this commit is
-purely the new adapter crate.
+Phase 4**; Boxes 6.1–6.5 are implemented, Box 6.6 is code-complete with a file
+deletion handoff. No wire or gameplay change.
 
 - [x] Box 6.1 — `server-adapter/src/clock.rs`: `StdTimeSource`
       (`now_ms` = UNIX epoch millis with `unwrap_or(0)`, `tick_dt = TICK_DT`);
@@ -341,15 +340,44 @@ purely the new adapter crate.
       `disconnect`; `run` owns pacing, `tick_once` never sleeps
 - [x] R4-M4 spec amendment recorded (`Leave` is C→S and S→C broadcast; client
       drops the remote view/interp entry on `Leave` or remote `PlayerDied`)
-- [x] Gate green: 18 `server-adapter` tests, full workspace suite, fmt and
-      clippy `--all-targets --all-features --workspace --locked -D warnings`
+- [x] Box 6.5 — `e2e/src/transport.rs`: `SharedLoopback`
+      (`Arc<Mutex<LoopbackHub>>`) owns both-direction queues, the sorted peer set,
+      the S→C log and the five counters; `server()`/`client()`/`client_io()` hand
+      out boxed port views. `e2e/src/harness.rs` owns `ServerAdapter` +
+      `SharedClock`, collapses the manual steps into one `tick_once`, performs a
+      real join handshake in `connect_client`, and routes `disconnect_client`
+      through `adapter.disconnect` + `hub.disconnect`. Scenario files follow the
+      plan table (`regression.rs` asserts one `JoinRequest`,
+      `server_catchup.rs` rebases on `world().tick()`, `PlayerHitInfo` →
+      `simulation::PlayerHit`)
+- [x] Box 6.6 code — `server/src/main.rs` is a thin
+      `ServerAdapter::new(Config::default(), Box::new(LaminarTransport::bind(..)?),
+      Box::new(StdTimeSource)).run()` shell returning `ExitCode`; packet log
+      (`RUSTVANIA_PACKET_LOG`, same JSONL fields) moved to
+      `server-adapter/src/packet_log.rs` and wired into the adapter; server
+      manifest is binary-only (`[lib]` removed) and depends on the adapter; e2e
+      drops `metroidvania-server`; `GamePacket` derives `Clone` (F-B1, wire
+      unchanged)
+- [ ] **Handoff: delete `server/src/world.rs`, `server/src/lib.rs` and
+      `server/tests/world_snapshot.rs`** (the implementer shell cannot
+      `rm`/`git rm`). Until the orchestrator removes them, only
+      `e2e/tests/box6_6_gates.rs::{server_shim_files_are_deleted,
+      server_sources_have_no_legacy_shim_tokens}` are red; every other
+      workspace/e2e test, fmt and clippy are green. After deletion the
+      `server` crate is binary-only and the `glam` dependency can be dropped.
+- [x] Gate: 18 `server-adapter` tests; e2e suite green except the two 6.6
+      deletion gates; fmt and clippy
+      `--all-targets --all-features --workspace --locked -D warnings` clean
 
 ## Next actions (top = do first)
 
-1. **Architecture refactor — Task 6 Boxes 6.5–6.6** (`docs/plans/370-architecture-refactor.md`):
-   switch `e2e` to `ServerAdapter::tick_once` through boxed ports
-   (`SharedLoopback`), then delete the `ServerWorld` shim and its tests. Keep
-   everything on Rust 1.85: no let chains, no `cast_signed`/`cast_unsigned`.
+1. **Architecture refactor — finish Task 6** (`docs/plans/370-architecture-refactor.md`):
+   **orchestrator handoff:** delete `server/src/world.rs`, `server/src/lib.rs`
+   and `server/tests/world_snapshot.rs`, then run the Box 6.7 gate
+   (`cargo test --workspace --locked`, fmt, clippy). After deletion the only
+   remaining red e2e tests (`box6_6_gates::{server_shim_files_are_deleted,
+   server_sources_have_no_legacy_shim_tokens}`) go green. Keep everything on
+   Rust 1.85: no let chains, no `cast_signed`/`cast_unsigned`.
 2. **Architecture refactor — Task 7–9** (`docs/plans/370-architecture-refactor.md`):
    `client-adapter` (`ClientAdapter`, `PacketIO` home, `SinglePeerTransport`),
    `headless` + cross-arch CI, then cleanup/ADRs.

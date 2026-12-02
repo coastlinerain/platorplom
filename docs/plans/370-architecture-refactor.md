@@ -1,13 +1,15 @@
 # Architecture Refactor: Deterministic Simulation Core + Adapter Ports — Implementation Plan
 
-- Status: implemented through Task 5 (revision 7 — seventh-review majors/minors resolved)
-  — **Tasks 0–5 (Phases 0–3c) implemented 2026-12-01**; Task 6 Boxes 6.1–6.4
-  (`server-adapter` core) implemented 2026-12-02; Task 6 Boxes 6.5–6.6 and
-  Tasks 7–9 open
-  — Task 5 is code-complete but Box 5.3's file deletion is a handoff (this shell
-  cannot delete files): `client/src/network/prediction.rs` still exists and
-  `client/tests/local_world.rs::prediction_module_is_deleted` is the only red
-  test. Delete the file and the full workspace gate is green (e2e is green now).
+- Status: implemented through Task 6 Boxes 6.1–6.5 (revision 7 — seventh-review
+  majors/minors resolved) — **Tasks 0–5 (Phases 0–3c) implemented 2026-12-01**;
+  Task 6 Boxes 6.1–6.5 (`server-adapter` core + e2e boxed-port migration)
+  implemented 2026-12-02; Box 6.6 code-complete but its three file deletions are
+  an orchestrator handoff (this shell cannot delete files):
+  `server/src/world.rs`, `server/src/lib.rs` and
+  `server/tests/world_snapshot.rs` still exist, so
+  `e2e/tests/box6_6_gates.rs::{server_shim_files_are_deleted,
+  server_sources_have_no_legacy_shim_tokens}` are the only red tests. Delete the
+  three files and the full workspace gate is green. Box 6.7 and Tasks 7–9 open.
 - Spec: `docs/specs/370-architecture-refactor.md`
 - Date: 2026-12-01
 - Branch: `refactor/370-architecture-refactor` (already branched from `dev`; do not create a branch)
@@ -3080,7 +3082,7 @@ Files: `Cargo.toml` (member),
 
 #### Box 6.5 — e2e drives `ServerAdapter::tick_once` through boxed ports
 
-- [ ] done
+- [x] done
 - **Acceptance**: `e2e/src/transport.rs` gains `SharedLoopback` (M3, R5-A):
   `Arc<Mutex<LoopbackHub>>` with `BTreeMap<PeerId, VecDeque<Vec<u8>>>` per
   direction. Public surface (copied in "Public API"):
@@ -3247,14 +3249,47 @@ Files: `Cargo.toml` (member),
   (`h.join_requests() == 1`, R6-m4) and `e2e/tests/server_catchup.rs` (AC-31,
   AC-37; R4-M4, R6-m2)
 - **Explain**
-  - What:
-  - Why:
-  - Rust concepts:
-  - Watch out:
+  - What: `e2e/src/transport.rs` replaces the `mpsc` `LoopbackTransport` pair
+    with `SharedLoopback` (`Arc<Mutex<LoopbackHub>>`), owning a `BTreeMap`/`VecDeque`
+    queue per direction, the sorted server-visible peer set, the S→C delivery log
+    and the five counters (`join_requests`, `room_change_requests`, `death_reports`,
+    `room_change_rejects`, per-peer `room_change_responses`). `server()`/`client()`
+    hand out boxed `NetworkTransport` views; `client_io()` keeps the transitional
+    `PacketIO` view, and `alloc_peer`/`register`/`disconnect`/`inject_*`/
+    `take_server_log` complete the test surface. `e2e/src/harness.rs` owns a
+    `ServerAdapter` built from `hub.server()` and `Box::new(SharedClock(clock.clone()))`;
+    `tick` keeps only scripted input, client prediction and packet dispatch, while
+    the old manual drain/update/`PlayerDied`/`PlayerPos`/`BulletSpawn` loops
+    collapse into one `server_adapter.tick_once()`. `connect_client` is a real
+    handshake: send `JoinRequest`, tick, poll `JoinResponse`, build the `World`
+    with the server-assigned id; `disconnect_client` routes through
+    `adapter.disconnect(peer)` + `hub.disconnect(peer)`.
+  - Why: the e2e behaviour net must drive the same boxed ports production uses.
+    Once the drain moves into `ServerAdapter`, the hub is the only component that
+    still sees every packet in both directions, so the counters and delivery log
+    have to live there. A real join removes the fabricated `JoinResponse` that
+    could hide a broken handshake, and the adapter's single drop path keeps the
+    `Leave` broadcast authoritative and idempotent.
+  - Rust concepts: trait objects (`Box<dyn NetworkTransport>`, `Box<dyn PacketIO>`,
+    `Box<dyn TimeSource>`); shared ownership with `Arc` plus `Mutex`/`MutexGuard`
+    interior mutability (hub and clock); `BTreeMap`/`BTreeSet`/`VecDeque` for
+    deterministic delivery order; postcard encode-once/decode-per-read; a newtype
+    (`SharedClock`) as the only `TimeSource` impl; `Option`/`Result` with `?`;
+    `matches!` in assertions; derived/stored `Default`.
+  - Watch out: `NetworkTransport::peers()` takes `&self` and cannot lock, so
+    `ServerView` caches a sorted peer snapshot and refreshes it on every `&mut self`
+    call; `tick_once` always drains (`recv`) before diffing `peers()`, so the
+    disappearance scan is fresh. The join tick is a real authoritative tick, so
+    `server_catchup.rs`/`regression.rs` rebase on `world().tick()` instead of an
+    absolute tick, and `connect_client` drains the join log so handshake
+    `PlayerPos` deliveries do not leak into `last_broadcasts`. `GamePacket` now
+    derives `Clone` (F-B1), but the hub still stores encoded bytes so a broadcast
+    encodes once and only copies the buffer per recipient.
 
 #### Box 6.6 — Thin server binary; delete `ServerWorld`
 
-- [ ] done
+- [ ] done — implementation complete; the three file deletions are an
+  orchestrator handoff (this shell cannot `rm`/`git rm`). See Explain/Watch out.
 - **Acceptance**: `server/src/main.rs` constructs
   `ServerAdapter::new(Config::default(), Box::new(LaminarTransport::bind(addr)?),
   Box::new(StdTimeSource))` and calls `run()`; `main` is `-> ExitCode` so a bind
@@ -3282,10 +3317,37 @@ Files: `Cargo.toml` (member),
   `cargo test -p metroidvania-server` compiles with no `world` module and no
   `world_snapshot` test target (AC-38, AC-34)
 - **Explain**
-  - What:
-  - Why:
-  - Rust concepts:
-  - Watch out:
+  - What: `server/src/main.rs` is now a thin shell: `LaminarTransport::bind`
+    builds the real transport, `ServerAdapter::new(Config::default(),
+    Box::new(transport), Box::new(StdTimeSource)).run()` owns the loop, and
+    `main` returns `ExitCode` with `ExitCode::FAILURE` on a bind error. The
+    `log_packet`/`packet_*` JSONL helper moved verbatim to
+    `server-adapter/src/packet_log.rs` and is wired into the adapter's inbound
+    drain, `Leave` drop path and post-tick `emit` batch. `server/Cargo.toml`
+    loses `[lib]` and the legacy deps (`game`, `laminar`, `postcard`,
+    `crossbeam-channel`, `serde_json`, `protocol`) and gains
+    `metroidvania-server-adapter`; `e2e/Cargo.toml` drops `metroidvania-server`.
+    `protocol::GamePacket` gained `Clone` (F-B1, derive only; wire unchanged).
+    **Handoff:** `server/src/world.rs`, `server/src/lib.rs` and
+    `server/tests/world_snapshot.rs` still exist because this shell cannot delete
+    files; the orchestrator must remove them.
+  - Why: production must run the same `ServerAdapter` tick loop the e2e net
+    exercises, not a second hand-written loop. Returning `ExitCode` turns a bind
+    failure into a non-zero process exit instead of a panic, and moving the
+    packet log into the adapter keeps `RUSTVANIA_PACKET_LOG` output identical
+    now that `main` no longer decodes packets.
+  - Rust concepts: `std::process::ExitCode` and the never type (`run() -> !`
+    coerces to `ExitCode`); ownership transfer of `Box<dyn NetworkTransport>` /
+    `Box<dyn TimeSource>` into the adapter; `Result` matching for `bind`;
+    `std::env::var` as an infallible enable flag; `serde_json::json!` for the
+    JSONL fields; splitting test-only logic into a module (`packet_log`).
+  - Watch out: **The deletion gates stay red until the orchestrator removes the
+    three files.** After deletion, `server` has only `src/main.rs` (binary-only),
+    `server/tests/` is empty and the stale `glam` dependency can be dropped.
+    `run()` diverges (`!`), so `main` does not need a trailing `ExitCode`
+    expression; the bind error path is the only normal return. The packet logger
+    logs on every `recv`/`sent` at the same points the legacy binary did, so the
+    JSONL sequence for a join/move/shoot tick is unchanged.
 
 #### Box 6.7 — Task 6 gate
 

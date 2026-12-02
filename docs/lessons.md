@@ -822,3 +822,23 @@ Running journal of Rust concepts encountered while building Rustvania.
 - **Where**: `server-adapter/src/adapter.rs` (`peer_players`, `room_requesters`, `removed`, `drop_peer`).
 - **What it is**: an inbound `Leave`, a socket that vanished from `peers()`, and the public `disconnect(peer)` all funnel through one `drop_peer` helper that removes the player, resets the latch, forgets the requester and sends exactly one `Leave` to the *remaining* peers. `BTreeMap`/`BTreeSet` keep the scan and the output order deterministic; the per-tick `removed` set makes the drain path and the disappearance diff collapse into one announcement. The allocator returns `Option<PlayerId>` and scans for a free id instead of assuming `u8` never wraps.
 - **Gotcha / insight**: the disappearance diff must run **after** the drain, because the drain already removed a peer that sent `Leave`; diffing against a pre-drain snapshot would announce it twice. `room_requesters` is intentionally *not* cleared for a request that `step` silently dropped (cooldown): no `RoomChangeResponse` event exists, and the next request overwrites the entry. `tick_once` never sleeps and never reads `Instant` for pacing — `run` does — so the test can call it 600 times in a tight loop and assert the world advanced by exactly 600.
+
+## refactor: 370 architecture refactor — Task 6 Boxes 6.5–6.6 (2026-12-02)
+
+### One shared hub behind boxed port views (2026-12-02)
+
+- **Where**: `e2e/src/transport.rs` (`SharedLoopback`, `LoopbackHub`, `ServerView`, `ClientView`), `e2e/src/harness.rs` (`ServerAdapter::new(.., hub.server(), ..)`).
+- **What it is**: `SharedLoopback` is an `Arc<Mutex<LoopbackHub>>` handle; `server()`, `client(peer)` and `client_io(peer)` each return a distinct `Box<dyn NetworkTransport>`/`Box<dyn PacketIO>` view over the same queues, peer set, delivery log and counters. The harness keeps a clone of the handle so it can inject packets and read the log while the adapter owns the boxed view. Because the hub sees both directions before either adapter does, it is the only place that can count `JoinRequest`, `RequestRoomChange`, `PlayerDied` and per-requester `RoomChangeResponse` after the server drain moves into the adapter.
+- **Gotcha / insight**: `NetworkTransport::peers(&self) -> &[PeerId]` cannot lock the mutex (it returns a borrow, not an owned value), so `ServerView` caches a sorted `Vec<PeerId>` and refreshes it on every `&mut self` call; `tick_once` always drains (`recv`) before diffing `peers()`, which makes the disappearance scan fresh. The client view models exactly one peer (`SERVER_PEER = 0`) and rejects every other destination with `TransportError::Disconnected`, so a test cannot accidentally address a real peer id.
+
+### `ExitCode` plus the never type in `main` (2026-12-02)
+
+- **Where**: `server/src/main.rs` (`fn main() -> ExitCode`, `LaminarTransport::bind` match, `ServerAdapter::run() -> !`).
+- **What it is**: returning `std::process::ExitCode` lets `main` report success/failure without panicking; a bind error is matched and returns `ExitCode::FAILURE`. The final `ServerAdapter::new(..).run()` call has type `!`, and Rust coerces a diverging expression to any type, so it satisfies the `-> ExitCode` return position without a trailing value.
+- **Gotcha / insight**: the adapter's `run` calls `std::process::exit(1)` on a transport error, so it never returns; the only normal path out of `main` is the bind-failure branch. Keeping the bind in `main` (not inside the adapter) is what makes the error path testable/observable as an exit code, and it matches the plan's "a bind failure exits non-zero instead of panicking" acceptance.
+
+### `Clone` on a wire enum is wire-neutral (2026-12-02)
+
+- **Where**: `protocol/src/lib.rs` (`#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum GamePacket`), `e2e/src/transport.rs`, `server-adapter/src/packet_log.rs`.
+- **What it is**: adding `Clone` to a serde enum only generates a copy constructor; it does not change postcard bytes, field order or variant indices. It exists so an adapter can forward a borrowed `&GamePacket` into a by-value sink (the future `PacketIO::send`) without re-encoding, and so test helpers can keep a packet after logging it.
+- **Gotcha / insight**: the e2e hub still stores **encoded** bytes in its queues and delivery log even though `GamePacket` is now `Clone`: a broadcast encodes once and clones only the buffer per recipient, and `take_server_log` decodes each recipient's own copy. The packet-log helper (`log_packet` + `packet_*` helpers) moved verbatim into `server-adapter/src/packet_log.rs` and is called from the adapter's inbound/`Leave`/`emit` paths, so `RUSTVANIA_PACKET_LOG` JSONL fields are unchanged after the thin-binary rewrite.
