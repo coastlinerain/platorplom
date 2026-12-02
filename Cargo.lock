@@ -120,7 +120,6 @@ dependencies = [
  "game",
  "glam",
  "metroidvania-rust",
- "metroidvania-server",
  "metroidvania-server-adapter",
  "metroidvania-simulation",
  "postcard",
@@ -362,14 +361,9 @@ dependencies = [
 name = "metroidvania-server"
 version = "0.1.0"
 dependencies = [
- "crossbeam-channel",
- "game",
  "glam",
- "laminar",
+ "metroidvania-server-adapter",
  "metroidvania-simulation",
- "postcard",
- "protocol",
- "serde_json",
 ]
 
 [[package]]

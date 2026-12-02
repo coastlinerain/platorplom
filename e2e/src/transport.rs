@@ -44,8 +44,8 @@ struct LoopbackHub {
     /// Monotonic allocator behind `alloc_peer`.
     next_peer: PeerId,
     /// Every S→C delivery since the last `take_server_log`, in send order, one
-    /// entry per recipient (a broadcast is expanded per peer). Kept encoded
-    /// because `GamePacket` is not `Clone`; `take_server_log` decodes.
+    /// entry per recipient (a broadcast is expanded per peer). Kept encoded so
+    /// `take_server_log` can decode each recipient's own copy.
     server_log: Vec<(PeerId, Vec<u8>)>,
     room_change_requests: usize,
     join_requests: usize,
@@ -75,7 +75,7 @@ impl LoopbackHub {
     /// Count, log and enqueue one server → client delivery.
     ///
     /// `bytes` is pre-encoded by the caller so a broadcast encodes once and only
-    /// copies the buffer per recipient (`GamePacket` is not `Clone`).
+    /// copies the buffer per recipient.
     fn push_to_client(&mut self, peer: PeerId, packet: &GamePacket, bytes: &[u8]) {
         if matches!(packet, GamePacket::RoomChangeResponse { .. }) {
             *self.room_change_responses.entry(peer).or_insert(0) += 1;

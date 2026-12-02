@@ -12,8 +12,8 @@
 //!
 //! ADR-0005: `simulation` has no serialization backend and no dev-dependencies,
 //! so this file uses `GamePacket` only as an opaque payload; it never encodes
-//! it. `GamePacket` does not derive `Clone` at this task boundary (it gains it
-//! in Box 7.4), so the mock records its `Debug` rendering instead of a copy.
+//! it. The mock records its `Debug` rendering instead of a copy, so the test
+//! stays serialization-free even though `GamePacket` derives `Clone` (F-B1).
 
 use std::collections::VecDeque;
 

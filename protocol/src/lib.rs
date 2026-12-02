@@ -2,7 +2,7 @@ mod direction;
 
 pub use direction::Direction;
 
-#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum GamePacket {
     JoinRequest,
     JoinResponse {

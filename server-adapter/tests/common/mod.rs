@@ -5,9 +5,8 @@
 //! share the scripted transport and the staging helpers.
 //!
 //! Every recorded packet is stored as `postcard` bytes, exactly like the
-//! production transport: `GamePacket` does not derive `Clone` at this task
-//! boundary (it gains it in Box 7.4), and re-encoding keeps this mock on the
-//! same serialization path as `LaminarTransport`.
+//! production transport, so this mock stays on the same serialization path as
+//! `LaminarTransport` (even though `GamePacket` now derives `Clone`, F-B1).
 
 #![allow(dead_code)]
 

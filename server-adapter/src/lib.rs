@@ -15,9 +15,11 @@
 pub mod accumulator;
 pub mod adapter;
 pub mod clock;
+pub mod packet_log;
 pub mod transport;
 
 pub use accumulator::InputAccumulator;
 pub use adapter::ServerAdapter;
 pub use clock::StdTimeSource;
+pub use packet_log::log_packet;
 pub use transport::LaminarTransport;

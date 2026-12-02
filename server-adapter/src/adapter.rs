@@ -17,6 +17,7 @@ use simulation::{
 };
 
 use crate::accumulator::InputAccumulator;
+use crate::packet_log::log_packet;
 
 /// The server authority loop over the four adapter ports.
 pub struct ServerAdapter {
@@ -149,6 +150,7 @@ impl ServerAdapter {
     /// client must never mutate or echo authoritative state.
     fn handle_inbound(&mut self, inbound: InboundPacket) -> Result<(), TransportError> {
         let peer = inbound.peer;
+        log_packet("recv", &inbound.packet);
 
         match inbound.packet {
             GamePacket::JoinRequest => {
@@ -238,6 +240,7 @@ impl ServerAdapter {
         // `peers()` on the inbound-`Leave` path and must not be addressed.
         let remaining: Vec<PeerId> = self.transport.peers().to_vec();
         let packet = GamePacket::Leave { id: player_id };
+        log_packet("sent", &packet);
         for remaining_peer in remaining {
             if remaining_peer == peer {
                 continue;
@@ -253,8 +256,9 @@ impl ServerAdapter {
     fn emit(&mut self) -> Result<(), TransportError> {
         // 1. `PlayerDied` for every victim, broadcast.
         for hit in &self.last_output.player_hits {
-            self.transport
-                .broadcast(&GamePacket::PlayerDied { id: hit.victim_id })?;
+            let packet = GamePacket::PlayerDied { id: hit.victim_id };
+            log_packet("sent", &packet);
+            self.transport.broadcast(&packet)?;
         }
 
         // 2. `RoomChangeResponse` for every room event, to the requester only.
@@ -270,6 +274,7 @@ impl ServerAdapter {
                 x: change.pos.0,
                 y: change.pos.1,
             };
+            log_packet("sent", &packet);
             self.transport.send(peer, &packet)?;
         }
 
@@ -289,6 +294,7 @@ impl ServerAdapter {
                 server_tick,
                 server_time_ms,
             };
+            log_packet("sent", &packet);
             self.transport.broadcast(&packet)?;
         }
 
@@ -302,6 +308,7 @@ impl ServerAdapter {
                 owner_id: spawn.owner_id,
                 seq: spawn.seq,
             };
+            log_packet("sent", &packet);
             self.transport.broadcast(&packet)?;
         }
 
