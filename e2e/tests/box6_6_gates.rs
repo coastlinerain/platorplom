@@ -129,9 +129,14 @@ fn server_main_is_a_thin_adapter_binary() {
         );
     }
 
+    // The signature, not just any mention: `main` must report a process code.
+    let signature = main
+        .lines()
+        .find(|line| line.contains("fn main"))
+        .unwrap_or_default();
     assert!(
-        main.contains("-> ExitCode"),
-        "server/src/main.rs `main` must return `ExitCode` (bind failures exit non-zero)"
+        signature.contains("ExitCode"),
+        "server/src/main.rs must declare `fn main() -> ExitCode`, got: {signature}"
     );
     for forbidden in ["ServerWorld", "fn log_packet"] {
         assert!(
