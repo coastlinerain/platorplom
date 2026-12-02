@@ -12,10 +12,12 @@
 // file is expected to be RED (compile error) until then.
 
 use e2e::harness::{ClientHandle, TestHarness};
-use metroidvania_server::PlayerHitInfo;
 use protocol::GamePacket;
 use simulation::config::Config;
 use simulation::room_graph::Direction;
+// Box 6.5: the harness `last_deaths` now carries `simulation::PlayerHit` (the
+// adapter's `SimulationOutput` type); field names are unchanged.
+use simulation::PlayerHit;
 
 /// Stage both the server and the client for `p` at `pos` in `room`.
 fn place(h: &mut TestHarness, p: ClientHandle, room: (u8, u8), pos: (f32, f32)) {
@@ -185,7 +187,7 @@ fn e2e_spoofed_room_cannot_dodge_death() {
 
     assert_eq!(
         h.last_deaths,
-        vec![PlayerHitInfo {
+        vec![PlayerHit {
             shooter_id,
             victim_id
         }]

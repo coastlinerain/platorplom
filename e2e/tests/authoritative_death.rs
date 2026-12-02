@@ -10,7 +10,10 @@
 // wall, hit at `hit_x = 400`.
 
 use e2e::harness::{ClientHandle, TestHarness};
-use metroidvania_server::PlayerHitInfo;
+// Box 6.5: `PlayerHitInfo` dies with the `ServerWorld` shim; the adapter's
+// `SimulationOutput.player_hits` carries `simulation::PlayerHit` (same field
+// names), so only the `use` line changes.
+use simulation::PlayerHit;
 
 /// Connect a shooter and a victim, put both in room (0,0) on row 5, mirror the
 /// positions on the clients, and settle for 3 ticks.
@@ -65,7 +68,7 @@ fn e2e_shoot_kills_player_in_same_room() {
     );
     assert_eq!(
         h.last_deaths[0],
-        PlayerHitInfo {
+        PlayerHit {
             shooter_id,
             victim_id
         }

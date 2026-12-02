@@ -6,7 +6,7 @@ pub mod ports;
 pub mod process;
 pub mod transport;
 
-pub use harness::{ClientHandle, TestClient, TestHarness, VirtualClock};
+pub use harness::{ClientHandle, SharedClock, TestClient, TestHarness, VirtualClock};
 pub use ports::{ScriptedInput, advance_sticky};
 pub use process::{ServerGuard, run_headless_client};
-pub use transport::LoopbackTransport;
+pub use transport::{SERVER_PEER, SharedLoopback};

@@ -8,7 +8,6 @@
 // `App` and injected into `advance_local_input`, so these tests run headless.
 
 use e2e::harness::TestHarness;
-use metroidvania_rust::network::world::handle_packet;
 use simulation::config::{MAX_ACCUMULATED_FRAMES, TICK_HZ};
 use simulation::fixed_timestep::FixedTimestep;
 
@@ -29,38 +28,16 @@ fn simulate_frame(
     steps
 }
 
-/// Connect a client and flush the `JoinResponse` that `connect_client` queued
-/// before the accumulator loop starts.
-///
-/// `connect_client` leaves the reply in the client's receive channel. If the
-/// first `World::tick_local` (inside `simulate_frame`) processed it, the tick
-/// count would be off by one because the join resets the local clock/tick state.
-/// Draining the pending packets up front makes each sim tick count exactly once.
-fn connect_joined_client(h: &mut TestHarness) -> e2e::ClientHandle {
-    let handle = h.connect_client();
-    // `connect_client` queues exactly one packet (the `JoinResponse`); drain
-    // whatever is pending so the join is handled before the first sim tick.
-    // Same shape as `TestHarness::tick` (step 7).
-    {
-        let world = &mut h.client_mut(handle).world;
-        while let Some(packet) = world.network.try_recv() {
-            handle_packet(world, packet);
-        }
-    }
-    // The manual drain above bypasses the harness's join bookkeeping.
-    h.client_mut(handle).joined = true;
-    assert!(
-        h.client_joined(handle),
-        "client must be assigned an id before simulating"
-    );
-    handle
-}
+// Box 6.5 (R5-A, R7-n2): `connect_client` now performs the real join handshake
+// and returns a joined client, so the old `connect_joined_client` helper (the
+// manual drain at gui_accumulator.rs:44-58) is deleted. The tests call
+// `h.connect_client()` directly.
 
 #[test]
 fn gui_accumulator_30_fps() {
     // 30 FPS → 2 sim steps per frame on average. 60 frames = 2.0s = ~120 steps.
     let mut h = TestHarness::new();
-    let p = connect_joined_client(&mut h);
+    let p = h.connect_client();
     let frame_dt = 1.0f64 / 30.0;
     let mut timestep = FixedTimestep::new(TICK_HZ, MAX_ACCUMULATED_FRAMES);
     let mut total = 0u32;
@@ -81,7 +58,7 @@ fn gui_accumulator_30_fps() {
 fn gui_accumulator_60_fps() {
     // 60 FPS → exactly 1 sim step per frame (frame_dt == TICK_DT).
     let mut h = TestHarness::new();
-    let p = connect_joined_client(&mut h);
+    let p = h.connect_client();
     let frame_dt = 1.0f64 / 60.0;
     let mut timestep = FixedTimestep::new(TICK_HZ, MAX_ACCUMULATED_FRAMES);
     let mut total = 0u32;
@@ -101,7 +78,7 @@ fn gui_accumulator_60_fps() {
 fn gui_accumulator_144_fps() {
     // 144 FPS → ~0.417 sim steps per frame. 144 frames = 1.0s = ~60 steps.
     let mut h = TestHarness::new();
-    let p = connect_joined_client(&mut h);
+    let p = h.connect_client();
     let frame_dt = 1.0f64 / 144.0;
     let mut timestep = FixedTimestep::new(TICK_HZ, MAX_ACCUMULATED_FRAMES);
     let mut total = 0u32;
@@ -122,7 +99,7 @@ fn gui_accumulator_144_fps() {
 fn gui_accumulator_10_fps_clamped() {
     // 10 FPS → 100ms per frame → clamped to 5 sim steps per frame.
     let mut h = TestHarness::new();
-    let p = connect_joined_client(&mut h);
+    let p = h.connect_client();
     let frame_dt = 1.0f64 / 10.0;
     let mut timestep = FixedTimestep::new(TICK_HZ, MAX_ACCUMULATED_FRAMES);
     let mut total = 0u32;
@@ -143,7 +120,7 @@ fn gui_accumulator_spiral_of_death_protection() {
     // A pathological 1s frame must clamp to MAX_ACCUMULATED_FRAMES (5) steps,
     // not run 60.
     let mut h = TestHarness::new();
-    let p = connect_joined_client(&mut h);
+    let p = h.connect_client();
     let mut timestep = FixedTimestep::new(TICK_HZ, MAX_ACCUMULATED_FRAMES);
 
     let steps = simulate_frame(&mut h, p, 1.0f64, &mut timestep);

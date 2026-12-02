@@ -1,50 +1,62 @@
 // Phase 2e — Regression Test (AC 27)
-// Verifies Phase 2d fix for duplicate JoinRequest still works.
+// Verifies the Phase 2d fix for duplicate JoinRequest still works.
+//
+// Box 6.5 (R5-A/R6-m4): `connect_client` now performs a **real** join against
+// the adapter, so this regression keeps its original subject: exactly one C→S
+// `JoinRequest` is observed for one `connect_client`, even though `spawn_player`
+// is idempotent and a duplicate handshake would answer with the same id.
 
 use e2e::harness::TestHarness;
 
-/// AC 27 — No duplicate JoinRequest (the World::new fix from Phase 2d remains).
-/// Client connects once → only one JoinRequest sent.
+/// AC 27 — No duplicate JoinRequest (the Phase 2d fix remains).
 #[test]
 fn test_no_duplicate_join_request() {
     let mut harness = TestHarness::new();
 
-    // Connect a client
     let handle = harness.connect_client();
 
-    // The TestHarness.connect_client() sends JoinResponse directly to the client
-    // and calls handle_packet. The client's World::new() should NOT send a
-    // JoinRequest because the fix in Phase 2d moved JoinRequest sending to
-    // main.rs before World construction.
-
-    // Advance a few ticks
+    // Advance a few ticks.
     harness.tick_n(5);
 
-    // Count how many JoinRequest the server received
-    // The TestHarness doesn't expose server-received packets directly,
-    // but we can check that only one player was spawned on the server.
+    // Box 6.5 (R6-M2): the adapter owns the world, so the count reads through
+    // `world()` + `snapshot()`. One client, one player.
     assert_eq!(
-        // Box 4.1 (R6-M2): `players()` is deleted from the shim; the snapshot
-        // is the surviving read path (Box 6.5 keeps the same count on the
-        // adapter form `h.server.world().snapshot()`).
-        harness.server.snapshot().players.len(),
+        harness.server.world().snapshot().players.len(),
         1,
-        "Server should have exactly Planner is fixing all 5 issues (session @Write Phase 2e plan). Pipeline:
-Stage	Status
-1. Spec1 player (no duplicate join)"
+        "server should have exactly one player after one connect_client"
     );
 
-    // Also verify the client only has one assigned id
-    let client = harness.client(handle);
+    // R6-m4: prove exactly one C→S `JoinRequest` was observed. A duplicate
+    // handshake would still pass the player count (spawn is idempotent), so the
+    // counter is what keeps this test honest.
+    assert_eq!(
+        harness.join_requests(),
+        1,
+        "connect_client must send exactly one JoinRequest"
+    );
+
+    // Also verify the client only has one assigned id.
     assert!(
         harness.client_joined(handle),
-        "Client should have assigned ID"
+        "client should have an assigned id"
     );
+    let assigned = harness.client_player_id(handle);
     assert_eq!(
-        client.world.snapshot().players[0].id,
-        harness.client_player_id(handle)
+        harness.client(handle).world.snapshot().players[0].id,
+        assigned
     );
 
-    // The server's total_shots should be empty (no duplicate player entities)
-    // This test passes if the Phase 2d fix is still in place.
+    // R5-A: the id is the **server-assigned** one, not a harness-made value.
+    // The only way the harness can know it is by reading the adapter's
+    // `JoinResponse`, so the server snapshot must contain exactly this player.
+    assert!(
+        harness
+            .server
+            .world()
+            .snapshot()
+            .players
+            .iter()
+            .any(|player| player.id == assigned),
+        "assigned id {assigned} must be a player the server actually spawned"
+    );
 }

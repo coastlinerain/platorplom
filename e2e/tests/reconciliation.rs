@@ -79,8 +79,9 @@ fn e3_stale_playerpos_ignored() {
         server_tick: 100,
         server_time_ms: 1000,
     };
-    let bytes = postcard::to_allocvec(&stale).expect("serialize");
-    let _ = h.to_clients[0].send(bytes);
+    // Box 6.5 (R5-A): inject through the hub; same packet, same stale-seq
+    // assertion (the old `to_clients[0].send(bytes)` re-encoded by hand).
+    h.inject_server_packet(p0, stale);
 
     h.tick_n(1);
 

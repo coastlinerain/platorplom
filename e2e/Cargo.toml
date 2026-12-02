@@ -10,6 +10,9 @@ game = { path = "../game" }
 protocol = { path = "../protocol" }
 metroidvania-rust = { path = "../client" }
 metroidvania-server = { path = "../server" }
+# Box 6.5: the harness drives `ServerAdapter::tick_once` through the boxed
+# `NetworkTransport`/`TimeSource` ports instead of calling `ServerWorld` by hand.
+metroidvania-server-adapter = { path = "../server-adapter" }
 # Box 3.8: the imports that do not cross a `game`-typed API move to
 # `simulation::…` (config, state_machine, fixed_timestep, room_graph::Direction).
 metroidvania-simulation = { path = "../simulation" }

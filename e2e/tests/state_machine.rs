@@ -1,14 +1,16 @@
 //! e2e RED tests for the client game state machine (spec TC4–TC6 / AC7–AC10).
 //!
 //! They drive `metroidvania_rust::app::App` in-process through a
-//! `TransportFactory` that hands out `LoopbackTransport`s, with a `VirtualClock`
-//! injected as `now` so handshake, watchdog and quit timing are deterministic
-//! (no real socket, no real server).
+//! `TransportFactory` that hands out `PacketIO` views of the shared e2e
+//! loopback hub (`SharedLoopback::client_io`), with a `VirtualClock` injected as
+//! `now` so handshake, watchdog and quit timing are deterministic (no real
+//! socket, no real server).
 //!
-//! `metroidvania_rust::app` does not exist yet, so this test target fails to
-//! compile — the intended RED state for plan Box 3.
+//! Box 6.5 deletes `LoopbackTransport`; the factory allocates a fresh hub peer
+//! per join attempt and `TestApp` injects/drains through that hub.
 
-use e2e::{LoopbackTransport, VirtualClock};
+use e2e::{SharedLoopback, VirtualClock};
+use simulation::PeerId;
 use simulation::config::{CONNECT_TIMEOUT_MS, DISCONNECT_TIMEOUT_MS};
 // NOTE (tester, Box 3.8): `game::state_machine::{AppEvent, AppState}` stays here
 // through Task 3. `App::state()`/`App::handle` (client) are still typed with
@@ -20,66 +22,61 @@ use metroidvania_rust::app::{App, TransportFactory};
 use protocol::GamePacket;
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::mpsc;
 
-/// Server → client senders, one per join attempt (the factory is called once per
-/// `StartJoin`/`Retry`). The test keeps the senders to inject packets, while the
-/// app owns the matching receiver inside each transport.
-type InboundSenders = Rc<RefCell<Vec<mpsc::Sender<Vec<u8>>>>>;
+/// The hub peers the factory allocated, in join-attempt order. The test keeps
+/// the newest one to inject server → client packets.
+type PeerLog = Rc<RefCell<Vec<PeerId>>>;
 
-/// A client under test plus the channels that drive and observe its transport.
+/// A client under test plus the hub that drives and observes its transport.
 struct TestApp {
     app: App,
     clock: VirtualClock,
-    /// Everything the client sent (JoinRequest, PlayerInput, Leave, …).
-    outbound: mpsc::Receiver<Vec<u8>>,
-    /// Server → client senders, indexed by join attempt.
-    inbound: InboundSenders,
+    hub: SharedLoopback,
+    peers: PeerLog,
 }
 
-/// Build an `App` whose transport factory produces in-memory loopback pairs.
+/// Build an `App` whose transport factory produces hub-backed `PacketIO`s.
 fn make_test_app() -> TestApp {
-    let (outbound_tx, outbound) = mpsc::channel::<Vec<u8>>();
-    let inbound: InboundSenders = Rc::new(RefCell::new(Vec::new()));
-    let senders = Rc::clone(&inbound);
+    let hub = SharedLoopback::new();
+    let peers: PeerLog = Rc::new(RefCell::new(Vec::new()));
 
-    let factory: TransportFactory = Box::new(move || {
-        let (inbound_tx, inbound_rx) = mpsc::channel::<Vec<u8>>();
-        senders.borrow_mut().push(inbound_tx);
-        Box::new(LoopbackTransport {
-            rx: inbound_rx,
-            tx: outbound_tx.clone(),
+    let factory: TransportFactory = {
+        let hub = hub.clone();
+        let peers = Rc::clone(&peers);
+        Box::new(move || {
+            let peer = hub.alloc_peer();
+            peers.borrow_mut().push(peer);
+            hub.client_io(peer)
         })
-    });
+    };
 
     TestApp {
         app: App::new(factory, /*headless=*/ false),
         clock: VirtualClock::new(),
-        outbound,
-        inbound,
+        hub,
+        peers,
     }
 }
 
 impl TestApp {
     /// Decode every packet the client has sent since the last drain.
     fn drain_sent(&self) -> Vec<GamePacket> {
+        let mut server = self.hub.server();
         let mut packets = Vec::new();
-        while let Ok(bytes) = self.outbound.try_recv() {
-            packets.push(postcard::from_bytes::<GamePacket>(&bytes).expect("decode packet"));
+        while let Some(inbound) = server.recv() {
+            packets.push(inbound.packet);
         }
         packets
     }
 
     /// Deliver a server-originated packet to the client on its newest transport.
     fn inject(&self, packet: GamePacket) {
-        let bytes = postcard::to_allocvec(&packet).expect("encode packet");
-        let sender = self
-            .inbound
+        let peer = *self
+            .peers
             .borrow()
             .last()
-            .cloned()
             .expect("client has not opened a transport yet");
-        sender.send(bytes).expect("client transport was dropped");
+        self.hub.inject_server_packet(peer, packet);
     }
 
     /// `StartJoin` → `Connecting`, inject `JoinResponse` → `Playing`.
@@ -231,7 +228,7 @@ fn player_pos_resets_the_disconnect_watchdog() {
 }
 
 /// TC6 / AC10: `Quit` from `Playing` sends exactly one `Leave` with the assigned
-/// id, drops the socket, and terminates the app.
+/// id and terminates the app.
 #[test]
 fn quit_from_playing_sends_one_leave_with_assigned_id() {
     let mut t = make_test_app();
@@ -258,19 +255,16 @@ fn quit_from_playing_sends_one_leave_with_assigned_id() {
         "Quit must send exactly one Leave carrying the assigned id"
     );
 
-    // Dropping the World must drop the socket: the client receiver is gone.
-    let bytes = postcard::to_allocvec(&GamePacket::JoinResponse { assigned_id: 7 })
-        .expect("encode probe packet");
-    let sender = t
-        .inbound
-        .borrow()
-        .last()
-        .cloned()
-        .expect("a transport should exist");
+    // Box 6.5: the hub cannot observe the dropped `PacketIO` directly (its
+    // queues outlive the view), so pin the observable consequence: a quitting
+    // app advances nothing and emits nothing on later frames.
+    t.frame(20);
+    let after = t.drain_sent();
     assert!(
-        sender.send(bytes).is_err(),
-        "Quit must drop the client transport (and its World)"
+        after.is_empty(),
+        "Quit must stop the client from sending anything further, got {after:?}"
     );
+    assert_eq!(t.app.state(), AppState::Quitting);
 }
 
 /// TC6 / AC10: `QuitToMenu` from `Playing` sends exactly one `Leave` with the
