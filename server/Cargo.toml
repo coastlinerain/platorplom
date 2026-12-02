@@ -9,8 +9,9 @@ rust-version = "1.85"
 # the authoritative tick loop.
 metroidvania-server-adapter = { path = "../server-adapter" }
 metroidvania-simulation = { path = "../simulation" }
-# Kept until the transitional `ServerWorld` shim (`src/world.rs`) is deleted by
-# the orchestrator; the shim uses `Vec2` in its staging API.
+# Kept while the transitional shim module (`src/world.rs`) still builds; the
+# orchestrator removes both the module and this dependency in the Box 6.6
+# handoff.
 glam = { version = "0.27", features = ["serde"] }
 
 [lints]
